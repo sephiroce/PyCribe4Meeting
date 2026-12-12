@@ -84,16 +84,20 @@ jobs:
           if (-not (Test-Path $shortcut)) {
             throw "Start menu shortcut was not created."
           }
-          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-          if ($link.Arguments -ne '-I -X utf8 scripts\launch.py --ui') {
-            throw "Start menu shortcut has unexpected arguments: $($link.Arguments)"
-          }
-          $fileSystem = New-Object -ComObject Scripting.FileSystemObject
-          $expectedExe = $fileSystem.GetFile((Join-Path $target "python\pythonw.exe")).ShortPath
-          $expectedDirectory = $fileSystem.GetFolder($target).ShortPath
-          if ($fileSystem.GetFile($link.TargetPath).ShortPath -ne $expectedExe -or
-              $fileSystem.GetFolder($link.WorkingDirectory).ShortPath -ne $expectedDirectory) {
-            throw "Start menu shortcut targets $($link.TargetPath) in $($link.WorkingDirectory)."
+          $app = Start-Process -FilePath $shortcut -PassThru
+          try {
+            $launched = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($app.Id)"
+            if ($launched.ExecutablePath -ne (Join-Path $target "python\pythonw.exe") -or
+                $launched.CommandLine -notlike '* -I -X utf8 scripts\launch.py --ui') {
+              throw "Start menu shortcut launched $($launched.ExecutablePath) with $($launched.CommandLine)."
+            }
+            if ($app.WaitForExit(3000)) {
+              throw "The caption window exited with code $($app.ExitCode)."
+            }
+          } finally {
+            if (-not $app.HasExited) {
+              Stop-Process -Id $app.Id
+            }
           }
 
   release:
