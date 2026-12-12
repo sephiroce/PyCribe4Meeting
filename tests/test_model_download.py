@@ -119,3 +119,26 @@ def test_bad_digest_leaves_existing_model_in_place(monkeypatch, tmp_path):
         download.download("https://github.com/model.onnx", model,
                           sha256(b"right-model").hexdigest(), lambda _: None)
     assert model.read_bytes() == b"old-model"
+
+
+@pytest.mark.parametrize("has_length", [True, False])
+def test_transfer_progress_tracks_received_bytes_without_replacing_unverified_files(monkeypatch, tmp_path, has_length):
+    model = tmp_path / "model.onnx"
+    content = b"model-data" * 60000
+    received = []
+    response = BytesIO(content)
+    response.headers = {"Content-Length": str(len(content))} if has_length else {}
+
+    class Response:
+        def open(self, url, timeout):
+            return response
+
+    def progress(count, total):
+        assert not model.exists()
+        received.append((count, total))
+
+    monkeypatch.setattr(download, "build_opener", lambda handler: Response())
+    download.download("https://github.com/model.onnx", model, sha256(content).hexdigest(), lambda _: None, progress)
+    total = len(content) if has_length else None
+    assert received == [(0, total), (512 * 1024, total), (len(content), total)]
+    assert model.read_bytes() == content

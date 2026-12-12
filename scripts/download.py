@@ -44,6 +44,15 @@ class ModelDownload:
     size_summary: str
 
 
+@dataclass(frozen=True)
+class TransferProgress:
+    file: str
+    number: int
+    count: int
+    received: int
+    total: int | None
+
+
 MODELS = {
     "zipformer": ModelDownload(
         "Korean Zipformer", ZIPFORMER_PAGE,
@@ -119,7 +128,7 @@ def matches(file: Path, expected: str | None) -> bool:
     return digest.hexdigest() == expected
 
 
-def download(url: str, target: Path, expected: str | None, report) -> None:
+def download(url: str, target: Path, expected: str | None, report, progress=None) -> None:
     if matches(target, expected):
         return
     origin = allowed_host(url, REDIRECT_HOSTS)
@@ -129,7 +138,19 @@ def download(url: str, target: Path, expected: str | None, report) -> None:
     with TemporaryDirectory(dir=target.parent) as temporary:
         partial = Path(temporary) / target.name
         with opener.open(url, timeout=60) as response, partial.open("wb") as output:
-            shutil.copyfileobj(response, output)
+            if progress is None:
+                shutil.copyfileobj(response, output)
+            else:
+                length = response.headers.get("Content-Length", "")
+                total = int(length) if length.isdecimal() else None
+                received = 0
+                progress(received, total)
+                for data in iter(lambda: response.read(512 * 1024), b""):
+                    output.write(data)
+                    received += len(data)
+                    progress(received, total)
+        if expected is not None:
+            report(f"SHA-256 확인 중 · {target.name}")
         if not matches(partial, expected):
             raise ValueError(f"모델 SHA-256 불일치: {target.name}")
         partial.replace(target)
@@ -140,16 +161,23 @@ def check_models(root: Path = ROOT, *, model: str | None = None) -> list[str]:
     return [file for file in files if not matches(root / file, CHECKSUMS[file])]
 
 
-def install_approved_models(report=print, *, root: Path = ROOT, model: str | None = None) -> None:
+def install_approved_models(report=print, *, root: Path = ROOT, model: str | None = None,
+                            progress=None) -> None:
     files = FILES if model is None else MODELS[model].files
-    for file in files:
+    for number, file in enumerate(files, 1):
+        name = FILES[file].rsplit("/", 1)[-1]
+
+        def transfer(received, total, *, file_name=name, position=number):
+            progress(TransferProgress(file_name, position, len(files), received, total))
+
+        update = transfer if progress is not None else None
         if file == SEGMENTATION_PATH:
-            install_segmentation(root, report)
+            install_segmentation(root, report, update)
         else:
-            download(FILES[file], root / file, CHECKSUMS[file], report)
+            download(FILES[file], root / file, CHECKSUMS[file], report, update)
 
 
-def install_segmentation(root: Path, report) -> None:
+def install_segmentation(root: Path, report, progress=None) -> None:
     segmentation = root / SEGMENTATION_PATH
     expected = CHECKSUMS[SEGMENTATION_PATH]
     if matches(segmentation, expected):
@@ -157,7 +185,8 @@ def install_segmentation(root: Path, report) -> None:
     segmentation.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=segmentation.parent) as temporary:
         archive = Path(temporary) / "segmentation.tar.bz2"
-        download(FILES[SEGMENTATION_PATH], archive, None, report)
+        download(FILES[SEGMENTATION_PATH], archive, None, report, progress)
+        report(f"압축 해제 및 SHA-256 확인 중 · {segmentation.name}")
         partial = Path(temporary) / segmentation.name
         with tarfile.open(archive) as bundle:
             entry = "sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx"

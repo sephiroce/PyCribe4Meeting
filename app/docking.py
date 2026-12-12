@@ -9,72 +9,91 @@ class DockPanels:
     def __init__(self, root: tk.Tk, menu: tk.Menu):
         self.root = root
         self.menu = menu
-        self.area = tk.PanedWindow(root, orient="vertical", background=theme.BORDER,
+        self.area = tk.PanedWindow(root, orient="horizontal", background=theme.BACKGROUND,
                                   borderwidth=0, sashwidth=6, sashrelief="flat")
         self.area.pack(fill="both", expand=True)
-        self.panels: dict[tk.Frame, tuple[str, int, bool]] = {}
-        self.buttons: dict[tk.Frame, ttk.Button] = {}
-        menu.add_command(label="위아래 배치", command=lambda: self.area.configure(orient="vertical"))
-        menu.add_command(label="나란히 배치", command=lambda: self.area.configure(orient="horizontal"))
+        self.columns = {
+            zone: tk.PanedWindow(self.area, orient="vertical", background=theme.BACKGROUND,
+                                 borderwidth=0, sashwidth=5, sashrelief="flat")
+            for zone in ("left", "right")
+        }
+        self.area.add(self.columns["left"], width=266, minsize=233, stretch="never")
+        self.area.add(self.columns["right"], minsize=410, stretch="always")
+        self.panels: dict[tk.Frame, tuple[str, int, bool, str]] = {}
+        self.locations: dict[tk.Frame, str] = {}
+        self.panel_menus: dict[tk.Frame, tk.Menu] = {}
+        menu.add_command(label="기본 배치 복원", command=self.reset)
         menu.add_separator()
 
-    def add(self, title: str, height: int, *, expand: bool = False) -> ttk.Frame:
+    def add(self, title: str, height: int, *, expand: bool = False, side: str = "right") -> ttk.Frame:
         panel = tk.Frame(self.area, background=theme.PANEL)
-        self.panels[panel] = (title, height, expand)
+        self.panels[panel] = (title, height, expand, side)
+        self.locations[panel] = side
         self.attach(panel)
-        header = ttk.Frame(panel, padding=(10, 2))
+        header = ttk.Frame(panel, padding=(10, 1), style="PanelHeader.TFrame")
         header.pack(fill="x")
-        handle = ttk.Label(header, text=title, style="Section.TLabel", cursor="fleur")
+        handle = ttk.Label(header, text=title, style="PanelTitle.TLabel", cursor="fleur")
         handle.pack(side="left", fill="x", expand=True)
         handle.bind("<ButtonRelease-1>", lambda event: self.drop(panel, event.x_root, event.y_root))
-        panel_menu = tk.Menu(self.menu, tearoff=False)
+        panel_menu = tk.Menu(header, tearoff=False)
         self.menu.add_cascade(label=title, menu=panel_menu)
-        panel_menu.add_command(label="앞으로 이동", command=lambda: self.move(panel, -1))
-        panel_menu.add_command(label="뒤로 이동", command=lambda: self.move(panel, 1))
-        panel_menu.add_command(label="창 분리 / 다시 붙이기", command=lambda: self.toggle(panel))
-        button = ttk.Button(header, text="분리", width=7, style="Panel.TButton", command=lambda: self.toggle(panel))
-        button.pack(side="right")
-        self.buttons[panel] = button
+        panel_menu.add_command(label="별도 창으로 분리", command=lambda: self.toggle(panel))
+        panel_menu.add_separator()
+        panel_menu.add_command(label="왼쪽에 배치", command=lambda: self.attach(panel, "left"))
+        panel_menu.add_command(label="오른쪽에 배치", command=lambda: self.attach(panel, "right"))
+        panel_menu.add_command(label="위로 이동", command=lambda: self.move(panel, -1))
+        panel_menu.add_command(label="아래로 이동", command=lambda: self.move(panel, 1))
+        self.panel_menus[panel] = panel_menu
+        ttk.Menubutton(header, text="⋯", width=3, menu=panel_menu, style="Panel.TMenubutton").pack(side="right")
         body = ttk.Frame(panel)
         body.pack(fill="both", expand=True)
         return body
 
-    def attach(self, panel: tk.Frame) -> None:
-        _, height, expand = self.panels[panel]
-        self.area.add(panel, minsize=40, height=height, width=300, stretch="always" if expand else "never")
-
-    def panes(self) -> tuple[str, ...]:
-        return tuple(map(str, self.area.panes()))
-
-    def toggle(self, panel: tk.Frame) -> None:
-        if str(panel) in self.panes():
-            title, height, _ = self.panels[panel]
-            x, y = panel.winfo_rootx(), panel.winfo_rooty()
-            width = min(max(panel.winfo_width(), 380), 980)
-            height = max(panel.winfo_height(), height, 180)
-            self.area.forget(panel)
-            self.root.tk.call("wm", "manage", panel)
-            self.root.tk.call("wm", "title", panel, f"{APP_NAME} · {title}")
-            theme.window_icon(panel)
-            self.root.tk.call("wm", "geometry", panel, f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
-            self.root.tk.call("wm", "attributes", panel, "-topmost", self.root.attributes("-topmost"))
-            self.root.tk.call("wm", "protocol", panel, "WM_DELETE_WINDOW", self.root.register(lambda: self.toggle(panel)))
-            self.buttons[panel].configure(text="붙이기")
-        else:
+    def attach(self, panel: tk.Frame, side: str | None = None, **relative) -> None:
+        _, height, expand, _ = self.panels[panel]
+        previous = self.locations[panel]
+        side = side or previous
+        if str(panel) in self.panes(previous):
+            self.columns[previous].forget(panel)
+        elif panel.winfo_toplevel() == panel:
             callback = self.root.tk.call("wm", "protocol", panel, "WM_DELETE_WINDOW")
             self.root.tk.call("wm", "forget", panel)
             if callback:
                 self.root.deletecommand(callback)
+        self.locations[panel] = side
+        self.columns[side].add(panel, minsize=48, height=height, stretch="always" if expand else "never", **relative)
+        if panel in self.panel_menus:
+            self.panel_menus[panel].entryconfigure(0, label="별도 창으로 분리")
+
+    def panes(self, side: str | None = None) -> tuple[str, ...]:
+        return tuple(str(panel) for zone in ((side,) if side else self.columns) for panel in self.columns[zone].panes())
+
+    def toggle(self, panel: tk.Frame) -> None:
+        side = self.locations[panel]
+        if str(panel) in self.panes(side):
+            title, height, _, _ = self.panels[panel]
+            x, y = panel.winfo_rootx(), panel.winfo_rooty()
+            width = min(max(panel.winfo_width(), 380), 980)
+            height = max(panel.winfo_height(), height, 180)
+            self.columns[side].forget(panel)
+            self.root.tk.call("wm", "manage", panel)
+            self.root.tk.call("wm", "title", panel, f"{APP_NAME} · {title}")
+            theme.window_icon(panel)
+            self.root.tk.call("wm", "geometry", panel, f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
+            theme.dark_title(panel)
+            self.root.tk.call("wm", "protocol", panel, "WM_DELETE_WINDOW", self.root.register(lambda: self.toggle(panel)))
+            self.panel_menus[panel].entryconfigure(0, label="작업 공간에 붙이기")
+        else:
             self.attach(panel)
-            self.buttons[panel].configure(text="분리")
 
     def move(self, panel: tk.Frame, direction: int) -> None:
-        panes = self.panes()
+        side = self.locations[panel]
+        panes = self.panes(side)
         if str(panel) in panes:
             destination = panes.index(str(panel)) + direction
             if 0 <= destination < len(panes):
                 option = "before" if direction < 0 else "after"
-                self.area.paneconfigure(panel, **{option: panes[destination]})
+                self.columns[side].paneconfigure(panel, **{option: panes[destination]})
 
     def drop(self, panel: tk.Frame, x: int, y: int) -> None:
         panes = self.panes()
@@ -85,13 +104,21 @@ class DockPanels:
                 continue
             left, top = target.winfo_rootx(), target.winfo_rooty()
             if left <= x < left + target.winfo_width() and top <= y < top + target.winfo_height():
-                option = "before" if panes.index(str(target)) < panes.index(str(panel)) else "after"
-                self.area.paneconfigure(panel, **{option: target})
-                break
+                side = self.locations[target]
+                option = "before" if y < top + target.winfo_height() / 2 else "after"
+                if side == self.locations[panel]:
+                    self.columns[side].paneconfigure(panel, **{option: target})
+                else:
+                    self.attach(panel, side, **{option: target})
+                return
+        for side, column in self.columns.items():
+            left, top = column.winfo_rootx(), column.winfo_rooty()
+            if left <= x < left + column.winfo_width() and top <= y < top + column.winfo_height():
+                if side != self.locations[panel]:
+                    self.attach(panel, side)
+                return
 
-    def set_pinned(self, enabled: bool) -> None:
-        self.root.attributes("-topmost", enabled)
-        panes = self.panes()
-        for panel in self.panels:
-            if str(panel) not in panes:
-                self.root.tk.call("wm", "attributes", panel, "-topmost", enabled)
+    def reset(self) -> None:
+        for panel, (_, _, _, side) in self.panels.items():
+            self.attach(panel, side)
+        self.area.sash_place(0, 266, 0)

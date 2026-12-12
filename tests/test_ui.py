@@ -1,4 +1,5 @@
 import time
+from threading import Event
 
 import pytest
 
@@ -64,7 +65,8 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         caption = next(widget for widget in widgets(root) if isinstance(widget, ui.tk.Text))
         contents = lambda: caption.get("1.0", "end")
         root.update_idletasks()
-        assert caption.winfo_rooty() > input_mode.winfo_rooty() + input_mode.winfo_height()
+        assert caption.winfo_rootx() > input_mode.winfo_rootx() + input_mode.winfo_width()
+        assert not int(root.attributes("-topmost"))
         assert controls["자료 첨부"].instate(["disabled"])
         assert controls["예상 용어 입력"].instate(["disabled"])
         assert speakers.get() == "자동"
@@ -183,14 +185,20 @@ def test_panels_detach_reorder_and_reattach_without_losing_widgets():
         root.update()
         assert docks.panes() == (str(first), str(second))
         assert timeline.winfo_toplevel() == root
+        docks.attach(second, "left")
+        assert docks.panes("left") == (str(second),)
+        assert docks.panes("right") == (str(first),)
+        docks.reset()
+        assert docks.panes("left") == ()
+        assert docks.panes("right") == (str(first), str(second))
     finally:
         root.destroy()
 
 
-def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(monkeypatch):
+def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(monkeypatch, tmp_path):
     pytest.importorskip("tkinter")
     from app import ui
-    from scripts.download import FILES, MODELS
+    from scripts.download import FILES, MODELS, TransferProgress
 
     try:
         root = ui.tk.Tk()
@@ -200,6 +208,8 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
     accepted = False
     downloaded = []
     load_attempts = []
+    finish_first_download = Event()
+    monkeypatch.setattr(ui, "MODEL_ROOT", tmp_path)
     monkeypatch.setattr(ui.messagebox, "askokcancel", lambda *_a, **_kw: accepted)
 
     def check_files(self):
@@ -212,32 +222,62 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
             raise ValueError("Simulated load failure")
         return object()
 
+    def transfer(report, *, root, model, progress):
+        assert root == tmp_path
+        progress(TransferProgress("weights.onnx", 1, 1, 1024, 2048))
+        if not downloaded:
+            assert finish_first_download.wait(4)
+        downloaded.append(model)
+
+    checked = []
+
+    def verify(root, *, model):
+        assert root == tmp_path
+        checked.append(model)
+        return [] if model in downloaded else list(MODELS[model].files)
+
     monkeypatch.setattr(Settings, "check_files", check_files)
-    monkeypatch.setattr(ui, "install_approved_models", lambda report, *, model: downloaded.append(model))
+    monkeypatch.setattr(ui, "install_approved_models", transfer)
+    monkeypatch.setattr(ui, "check_models", verify)
     monkeypatch.setattr(ui, "load_models", load)
     try:
         ui.configure_window(root, Settings({}))
         controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
         assert controls["시작"].instate(["disabled"])
         assert controls["모델 로딩"].instate(["disabled"])
+        controls["모델 출처"].invoke()
+        dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+        dialog_buttons = {w.cget("text"): w for w in widgets(dialog) if isinstance(w, ui.ttk.Button)}
+        bar = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Progressbar))
+        assert any(str(tmp_path) in str(w.cget("text")) for w in widgets(dialog) if isinstance(w, ui.ttk.Label))
         for index, model in enumerate(("campp", "pyannote", "zipformer")):
-            controls["모델 출처"].invoke()
-            dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
             choice = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton) and w.cget("value") == model)
             choice.invoke()
             addresses = next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text)).get("1.0", "end")
             assert all((url in addresses) == (file in MODELS[model].files) for file, url in FILES.items())
-            button = next(w for w in widgets(dialog)
-                          if isinstance(w, ui.ttk.Button) and w.cget("text") == "선택 모델 다운로드")
+            button = dialog_buttons["선택 모델 다운로드"]
             if index == 0:
+                dialog_buttons["모델 파일 확인"].invoke()
+                wait_until(root, lambda: dialog_buttons["모델 파일 확인"].instate(["!disabled"]))
+                assert checked == ["campp"] and int(bar["value"]) == 0
+                assert not downloaded
                 button.invoke()
                 assert not downloaded
                 accepted = True
             button.invoke()
+            if index == 0:
+                wait_until(root, lambda: float(bar["value"]) == 50 and str(bar["mode"]) == "determinate")
+                assert dialog.winfo_exists() and dialog_buttons["닫기"].instate(["disabled"])
+                finish_first_download.set()
             wait_until(root, lambda: controls["모델 출처"].instate(["!disabled"]))
+            assert dialog.winfo_exists() and float(bar["value"]) == 100
             assert len(downloaded) == index + 1 and downloaded[-1] == model
             assert controls["시작"].instate(["disabled"])
         assert not load_attempts
+        dialog_buttons["모델 파일 확인"].invoke()
+        wait_until(root, lambda: dialog_buttons["모델 파일 확인"].instate(["!disabled"]))
+        assert checked == ["campp", "zipformer"] and len(downloaded) == 3
+        dialog_buttons["닫기"].invoke()
         controls["모델 로딩"].invoke()
         assert controls["시작"].instate(["disabled"])
         wait_until(root, lambda: controls["모델 로딩"].instate(["!disabled"]))
@@ -246,4 +286,5 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
         assert len(load_attempts) == 2
     finally:
+        finish_first_download.set()
         root.destroy()
