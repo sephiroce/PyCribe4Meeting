@@ -172,7 +172,7 @@ def install_segmentation(root: Path, report) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="회의록 속기 모델 출처 확인")
+    parser = argparse.ArgumentParser(description="PyCribe4Meeting 모델 출처 확인")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download", action="store_true", help="출처를 표시하고 OK 승인 후 다운로드")
     mode.add_argument("--check", action="store_true", help="저장된 모델의 SHA-256만 확인")

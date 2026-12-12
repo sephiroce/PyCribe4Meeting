@@ -7,7 +7,7 @@ dist="$root/dist"
 archive="$cache/python-windows-x64.tar.gz"
 runtime_url='https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.11.18%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz'
 runtime_sha='3e4a35e3c238e5090d36bf95c041d9052bc82d6e298cb912ba7f70f6c66cf81a'
-installer='VerbatimTranscript-Setup-x64.exe'
+installer='PyCribe4Meeting-Setup-x64.exe'
 compiler="${MAKENSIS:-makensis}"
 
 command -v "$compiler" >/dev/null || {

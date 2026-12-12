@@ -1,4 +1,4 @@
-# 회의록 속기
+# PyCribe4Meeting
 
 ## 1. Objective
 

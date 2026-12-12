@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
-from app import ui_theme as theme
+from app import APP_NAME, ui_theme as theme
 from app.capture_buffer import CapturePause
 from app.docking import DockPanels
 from app.models import RATE
@@ -101,7 +101,8 @@ def caption_heading(event: TranscriptEvent, transcript: Transcript) -> str:
 
 
 def configure_window(root: tk.Tk, settings) -> None:
-    root.title("회의록 속기")
+    root.title(f"{APP_NAME} · 회의록 속기")
+    theme.window_icon(root, default=True)
     width = min(1320, root.winfo_screenwidth() - 48)
     height = min(800, root.winfo_screenheight() - 90)
     root.geometry(f"{width}x{height}+{max(0, (root.winfo_screenwidth() - width) // 2)}+24")
@@ -384,7 +385,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         path = filedialog.asksaveasfilename(
             title="전사 저장", defaultextension=".txt", filetypes=[("텍스트 파일", "*.txt")],
             initialdir=documents if documents.is_dir() else Path.home(),
-            initialfile="회의록 속기.txt", parent=root,
+            initialfile=f"{APP_NAME}.txt", parent=root,
         )
         if not path:
             return False

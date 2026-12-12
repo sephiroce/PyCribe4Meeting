@@ -6,6 +6,7 @@ import signal
 import sys
 from threading import Event
 
+from app import APP_NAME
 from app.audio import list_devices
 from app.models import ROOT, Settings
 from app.session import Transcript, run_session
@@ -32,7 +33,7 @@ def check_install() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="회의록 속기 · 로컬 한국어 다화자 전사")
+    parser = argparse.ArgumentParser(description=f"{APP_NAME} · 로컬 한국어 다화자 전사")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--ui", action="store_true", help="자막 창 실행")
     mode.add_argument("--list-devices", action="store_true", help="시스템 오디오/마이크 장치 보기")
@@ -101,7 +102,7 @@ def main() -> int:
         if args.ui and sys.stderr is None and sys.platform == "win32":
             from ctypes import windll
 
-            windll.user32.MessageBoxW(None, str(exc), "회의록 속기", 0x10)
+            windll.user32.MessageBoxW(None, str(exc), APP_NAME, 0x10)
         else:
             print(f"오류: {exc}", file=sys.stderr)
         return 1

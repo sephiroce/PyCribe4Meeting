@@ -1,6 +1,7 @@
 """Dark colors and widget styles shared by the desktop screens."""
-from tkinter import ttk
+from pathlib import Path
 import sys
+from tkinter import PhotoImage, ttk
 
 
 BACKGROUND = "#101923"
@@ -21,6 +22,17 @@ PALETTE = (
 )
 EDITOR = dict(bg=BACKGROUND, fg=TEXT, selectbackground="#37597d", selectforeground=TEXT,
               insertbackground=TEXT, highlightthickness=0, relief="flat", borderwidth=0)
+
+ICON_DIR = Path(__file__).resolve().parents[1] / "img"
+
+
+def window_icon(window, *, default: bool = False) -> None:
+    scope = ("-default",) if default else ()
+    if sys.platform == "win32":
+        window.tk.call("wm", "iconbitmap", window, *scope, str(ICON_DIR / "pycribe4meeting.ico"))
+    else:
+        picture = PhotoImage(master=window, file=ICON_DIR / "pycribe4meeting-icon.png")
+        window.tk.call("wm", "iconphoto", window, *scope, picture)
 
 
 def apply_theme(root) -> None:

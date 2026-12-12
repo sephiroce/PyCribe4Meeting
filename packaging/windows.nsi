@@ -11,8 +11,10 @@ ManifestDPIAware true
 !include "TextFunc.nsh"
 !include "WordFunc.nsh"
 
-!define PRODUCT_NAME "회의록 속기"
+!define PRODUCT_NAME "PyCribe4Meeting"
 !define START_LINK "${PRODUCT_NAME}.lnk"
+!define LEGACY_START_LINK "회의록 속기.lnk"
+!define APP_ICON "pycribe4meeting.ico"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VerbatimTranscript"
 !define INSTALL_MARKER "VerbatimTranscript.install"
 !define CPU_INSTALL_SIZE "450 MiB"
@@ -41,6 +43,8 @@ Var RuntimeChoice
 Var DriverVersion
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "${SOURCE_DIR}/img/${APP_ICON}"
+!define MUI_UNICON "${SOURCE_DIR}/img/${APP_ICON}"
 !define MUI_BGCOLOR "${SETUP_PANEL}"
 !define MUI_TEXTCOLOR "${SETUP_TEXT}"
 !define MUI_CUSTOMFUNCTION_GUIINIT ThemeSetup
@@ -54,7 +58,7 @@ Page custom SetupFinish
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
 
-Section "회의록 속기 및 실행 환경" MainFiles
+Section "${PRODUCT_NAME} 및 실행 환경" MainFiles
     SectionIn RO
 SectionEnd
 
@@ -69,7 +73,6 @@ SectionEnd
 
 Function ThemeSetup
     SetCtlColors $HWNDPARENT "${SETUP_TEXT}" "${SETUP_PANEL}"
-    ShowWindow $mui.Header.Image ${SW_HIDE}
     ShowWindow $mui.Branding.Background ${SW_HIDE}
     ShowWindow $mui.Branding.Text ${SW_HIDE}
     System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x302418, i 4)'
@@ -78,15 +81,15 @@ Function ThemeSetup
 FunctionEnd
 
 Function SetupWelcome
-    !insertmacro MUI_HEADER_TEXT "회의록 속기" "Windows 11 설치"
+    !insertmacro MUI_HEADER_TEXT "${PRODUCT_NAME}" "Windows 11 설치"
     nsDialogs::Create 1018
     Pop $0
     StrCmp $0 error 0 +2
     Abort
     SetCtlColors $0 "${SETUP_TEXT}" "${SETUP_BG}"
-    !insertmacro SetupLabel 10u 23u "회의록 속기 설치" "${SETUP_TEXT}"
+    !insertmacro SetupLabel 10u 23u "${PRODUCT_NAME} 설치" "${SETUP_TEXT}"
     SendMessage $0 ${WM_SETFONT} $SetupHeadingFont 1
-    !insertmacro SetupLabel 42u 17u "설치 파일 약 47 MiB" "${SETUP_BLUE}"
+    !insertmacro SetupLabel 42u 17u "설치 파일 약 48 MiB" "${SETUP_BLUE}"
     !insertmacro SetupLabel 62u 20u "설치 후 CPU 약 ${CPU_INSTALL_SIZE}   /   GPU 약 ${GPU_INSTALL_SIZE}" "${SETUP_TEXT}"
     !insertmacro SetupLabel 88u 33u "음성 모델은 별도입니다. 앱에서 다운로드를 승인하면 설치 후 약 ${MODEL_INSTALL_SIZE}를 사용합니다." "${SETUP_MUTED}"
     !insertmacro SetupLabel 125u 20u "설치 중에는 임시 저장 공간이 더 필요할 수 있습니다." "${SETUP_MUTED}"
@@ -137,7 +140,7 @@ Function ThemeProgress
 FunctionEnd
 
 Function SetupFinish
-    !insertmacro MUI_HEADER_TEXT "설치 완료" "회의록 속기를 시작할 수 있습니다."
+    !insertmacro MUI_HEADER_TEXT "설치 완료" "${PRODUCT_NAME}을 시작할 수 있습니다."
     nsDialogs::Create 1018
     Pop $0
     StrCmp $0 error 0 +2
@@ -146,7 +149,7 @@ Function SetupFinish
     !insertmacro SetupLabel 10u 23u "설치가 완료되었습니다" "${SETUP_TEXT}"
     SendMessage $0 ${WM_SETFONT} $SetupHeadingFont 1
     !insertmacro SetupLabel 44u 30u "처음 실행할 때 모델 출처를 열어 다운로드 주소를 확인하세요." "${SETUP_MUTED}"
-    ${NSD_CreateButton} 7% 83u 58% 22u "회의록 속기 실행"
+    ${NSD_CreateButton} 7% 83u 58% 22u "${PRODUCT_NAME} 실행"
     Pop $0
     ${NSD_OnClick} $0 StartInstalledApp
     nsDialogs::Show
@@ -188,6 +191,11 @@ Section "-Install"
     File "${SOURCE_DIR}/app/*.py"
     SetOutPath "$Stage\configs"
     File "${SOURCE_DIR}/configs/default.json"
+    SetOutPath "$Stage\img"
+    File "${SOURCE_DIR}/img/${APP_ICON}"
+    File "${SOURCE_DIR}/img/pycribe4meeting-icon.png"
+    File "${SOURCE_DIR}/img/pycribe4meeting-logo.png"
+    File "${SOURCE_DIR}/img/screenshot.png"
     SetOutPath "$Stage\scripts"
     File "${SOURCE_DIR}/scripts/__init__.py"
     File "${SOURCE_DIR}/scripts/download.py"
@@ -215,7 +223,7 @@ Section "-Install"
     IfErrors failed
 
     SetOutPath "$TEMP"
-    StrCpy $Failure "이전 버전을 교체할 수 없습니다. 실행 중인 회의록 속기를 닫고 다시 설치하세요."
+    StrCpy $Failure "이전 버전을 교체할 수 없습니다. 실행 중인 ${PRODUCT_NAME}을 닫고 다시 설치하세요."
     IfFileExists "$INSTDIR\${INSTALL_MARKER}" backup_current
     IfFileExists "$INSTDIR\*.*" failed move_stage
 backup_current:
@@ -233,8 +241,14 @@ move_stage:
     IfErrors rollback
 
     SetOutPath "$INSTDIR"
-    CreateShortcut "$SMPROGRAMS\${START_LINK}" "$INSTDIR\python\pythonw.exe" "-I -X utf8 scripts\launch.py --ui"
+    ClearErrors
+    CreateShortcut "$SMPROGRAMS\${START_LINK}" "$INSTDIR\python\pythonw.exe" "-I -X utf8 scripts\launch.py --ui" "$INSTDIR\img\${APP_ICON}"
+    IfErrors shortcut_done
+    IfFileExists "$Backup\${INSTALL_MARKER}" 0 shortcut_done
+    Delete "$SMPROGRAMS\${LEGACY_START_LINK}"
+shortcut_done:
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_NAME}"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\img\${APP_ICON}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
@@ -262,7 +276,7 @@ Function .onInit
     System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\VerbatimTranscriptSetup") p .r1 ?e'
     Pop $0
     StrCmp $0 183 0 +3
-    MessageBox MB_OK|MB_ICONEXCLAMATION "회의록 속기 설치 프로그램이 이미 실행 중입니다." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "${PRODUCT_NAME} 설치 프로그램이 이미 실행 중입니다." /SD IDOK
     Abort
 
     ${GetParameters} $0
@@ -304,6 +318,11 @@ Section "Uninstall"
     RMDir /r "$INSTDIR\configs"
     RMDir /r "$INSTDIR\scripts"
     RMDir /r "$INSTDIR\models"
+    Delete "$INSTDIR\img\${APP_ICON}"
+    Delete "$INSTDIR\img\pycribe4meeting-icon.png"
+    Delete "$INSTDIR\img\pycribe4meeting-logo.png"
+    Delete "$INSTDIR\img\screenshot.png"
+    RMDir "$INSTDIR\img"
     Delete "$INSTDIR\README.md"
     Delete "$INSTDIR\requirements.txt"
     Delete "$INSTDIR\${INSTALL_MARKER}"

@@ -9,6 +9,7 @@ on:
       - .github/workflows/windows-installer.yml
       - app/**
       - configs/**
+      - img/**
       - packaging/**
       - scripts/**
       - README.md
@@ -33,7 +34,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Windows-x64-installer
-          path: dist/VerbatimTranscript-Setup-x64.exe*
+          path: dist/PyCribe4Meeting-Setup-x64.exe*
           if-no-files-found: error
           compression-level: 0
 
@@ -49,7 +50,7 @@ jobs:
       - name: Test the CPU installation without live audio
         shell: pwsh
         run: |
-          $setup = Join-Path $PWD "installer\VerbatimTranscript-Setup-x64.exe"
+          $setup = Join-Path $PWD "installer\PyCribe4Meeting-Setup-x64.exe"
           $foreign = Join-Path $env:RUNNER_TEMP "unrelated-python"
           $conflictingTarget = Join-Path $foreign "packages"
           $env:PYTHONHOME = $foreign
@@ -64,6 +65,12 @@ jobs:
 
           $target = Join-Path $env:LOCALAPPDATA "Programs\VerbatimTranscript"
           Set-Location $target
+          $icon = Join-Path $target "img\pycribe4meeting.ico"
+          $registration = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VerbatimTranscript"
+          if ($registration.DisplayName -ne "PyCribe4Meeting" -or
+              $registration.DisplayIcon -ne $icon -or -not (Test-Path -LiteralPath $icon)) {
+            throw "Windows installed-app registration is missing the PyCribe4Meeting name or icon."
+          }
           if (Test-Path (Join-Path $target "models")) {
             throw "The installer prepared model files without user approval."
           }
@@ -75,12 +82,12 @@ jobs:
             throw "Runtime check failed with code $LASTEXITCODE"
           }
           Remove-Item Env:TCL_LIBRARY, Env:TK_LIBRARY
-          & .\python\python.exe -I -c "import os, sys, tkinter, onnxruntime; sys.path.insert(0, os.getcwd()); from app.models import ROOT, Settings; from app.ui import configure_window; assert 'CUDAExecutionProvider' not in onnxruntime.get_available_providers(); root = tkinter.Tk(); root.withdraw(); configure_window(root, Settings.load(ROOT / 'configs/default.json')); root.update(); root.destroy()"
+          & .\python\python.exe -I -c "import os, sys, tkinter, onnxruntime; sys.path.insert(0, os.getcwd()); from app.models import ROOT, Settings; from app.ui import configure_window; assert 'CUDAExecutionProvider' not in onnxruntime.get_available_providers(); root = tkinter.Tk(); root.withdraw(); configure_window(root, Settings.load(ROOT / 'configs/default.json')); assert root.title().startswith('PyCribe4Meeting'); root.update(); root.destroy()"
           if ($LASTEXITCODE -ne 0) {
             throw "Tk window check failed with code $LASTEXITCODE"
           }
           $programs = [Environment]::GetFolderPath("Programs")
-          $shortcut = Join-Path $programs "회의록 속기.lnk"
+          $shortcut = Join-Path $programs "PyCribe4Meeting.lnk"
           if (-not (Test-Path $shortcut)) {
             throw "Start menu shortcut was not created."
           }
@@ -118,8 +125,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum -c VerbatimTranscript-Setup-x64.exe.sha256
+          sha256sum -c PyCribe4Meeting-Setup-x64.exe.sha256
           gh release create "$RELEASE_TAG" \
-            VerbatimTranscript-Setup-x64.exe VerbatimTranscript-Setup-x64.exe.sha256 \
-            --verify-tag --title "회의록 속기 $RELEASE_TAG" \
+            PyCribe4Meeting-Setup-x64.exe PyCribe4Meeting-Setup-x64.exe.sha256 \
+            --verify-tag --title "PyCribe4Meeting $RELEASE_TAG" \
             --notes 'Windows 11 x64 설치 파일입니다. 모델은 앱의 모델 출처에서 주소를 확인하고 승인한 뒤 받을 수 있습니다.'

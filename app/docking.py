@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from app import ui_theme as theme
+from app import APP_NAME, ui_theme as theme
 
 
 class DockPanels:
@@ -54,7 +54,8 @@ class DockPanels:
             height = max(panel.winfo_height(), height, 180)
             self.area.forget(panel)
             self.root.tk.call("wm", "manage", panel)
-            self.root.tk.call("wm", "title", panel, title)
+            self.root.tk.call("wm", "title", panel, f"{APP_NAME} · {title}")
+            theme.window_icon(panel)
             self.root.tk.call("wm", "geometry", panel, f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
             self.root.tk.call("wm", "attributes", panel, "-topmost", self.root.attributes("-topmost"))
             self.root.tk.call("wm", "protocol", panel, "WM_DELETE_WINDOW", self.root.register(lambda: self.toggle(panel)))

@@ -1,13 +1,17 @@
-# 회의록 속기
+# PyCribe4Meeting
+
+<img src="img/pycribe4meeting-logo.png" alt="PyCribe4Meeting 로고" width="480">
 
 Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어 음성을 실시간 전사합니다. 화자별 자막과 누적 발언 시간을 표시하고, 세션을 종료한 뒤 본문을 편집하여 TXT로 저장할 수 있습니다. 모델과 실행 환경을 설치하면 전사는 오프라인에서 동작합니다.
+
+![Windows에서 실시간 회의 전사를 실행한 화면](img/screenshot.png)
 
 ## Windows 11 설치
 
 1. **Windows 11 x64**와 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12 계열을 지원하는 NVIDIA 드라이버를 준비합니다. [ONNX Runtime CUDA 요구사항](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
-2. [GitHub Releases](https://github.com/sephiroce/verbatim_transcript/releases/latest)에서 `VerbatimTranscript-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
-3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. 설치 마법사는 CUDA 12를 지원하는 NVIDIA 드라이버를 감지하면 **NVIDIA GPU 가속**을 기본 선택합니다. 현재 드라이버와 선택한 환경의 예상 용량을 확인할 수 있습니다. Python이 포함되어 있으며 설치 중에 실행 환경에 필요한 패키지를 받습니다. [NVIDIA CUDA 12 호환 드라이버](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/)
-4. 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**에서 Korean Zipformer, Pyannote, CAM++를 하나씩 선택합니다. 모델마다 배포 주소를 검토하고 다운로드를 승인합니다.
+2. [GitHub Releases](https://github.com/sephiroce/verbatim_transcript/releases/latest)에서 `PyCribe4Meeting-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
+3. `PyCribe4Meeting-Setup-x64.exe`를 실행합니다. 설치 마법사는 CUDA 12를 지원하는 NVIDIA 드라이버를 감지하면 **NVIDIA GPU 가속**을 기본 선택합니다. 현재 드라이버와 선택한 환경의 예상 용량을 확인할 수 있습니다. Python이 포함되어 있으며 설치 중에 실행 환경에 필요한 패키지를 받습니다. [NVIDIA CUDA 12 호환 드라이버](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/)
+4. 시작 메뉴에서 **PyCribe4Meeting**을 열고 **모델 출처**에서 Korean Zipformer, Pyannote, CAM++를 하나씩 선택합니다. 모델마다 배포 주소를 검토하고 다운로드를 승인합니다.
 5. 세 모델의 파일이 준비되면 **모델 로딩**을 누릅니다. 로딩이 완료되면 **시작**이 활성화됩니다.
 
 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
@@ -20,7 +24,7 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 
 | 항목 | 다운로드 | 설치 후 디스크 사용량 |
 | --- | --- | --- |
-| Windows 설치 EXE | 약 47 MiB | — |
+| Windows 설치 EXE | 약 48 MiB | — |
 | 앱 및 실행 환경 · CPU 옵션 | 추가 약 90 MiB | 약 450 MiB |
 | 앱 및 실행 환경 · NVIDIA GPU 옵션 | 추가 약 1.9 GiB | 약 3.2 GiB |
 | 별도 승인 모델 6개 | 약 168 MiB | 약 163 MiB |
@@ -112,7 +116,7 @@ python3 -m venv .venv
 
 ## Windows 설치 파일 빌드
 
-Linux에서 NSIS, curl, sha256sum을 준비하고 `./packaging/build-windows.sh`를 실행하면 `dist/VerbatimTranscript-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. 빌드 스크립트는 배포용 Python 3.11 런타임을 내려받아 해시를 대조합니다. GitHub Actions는 같은 스크립트로 설치 파일을 만들고 Windows 러너에서 CPU 설치와 시작 메뉴 바로 가기를 점검합니다. [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
+Linux에서 NSIS, curl, sha256sum을 준비하고 `./packaging/build-windows.sh`를 실행하면 `dist/PyCribe4Meeting-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. 빌드 스크립트는 배포용 Python 3.11 런타임을 내려받아 해시를 대조합니다. GitHub Actions는 같은 스크립트로 설치 파일을 만들고 Windows 러너에서 CPU 설치와 시작 메뉴 바로 가기를 점검합니다. [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
 
 Windows 실기에서는 입력 전환, 짧은 맞장구, 화자 전환 정확도, 캡처 유실, RTX 3050 8GB의 60분 안정성을 각각 점검합니다. 정량 평가 항목은 [Work.md](Work.md)에 있습니다.
 
