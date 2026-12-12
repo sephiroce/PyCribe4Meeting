@@ -1,5 +1,6 @@
 """Review and explicitly approve the published model downloads."""
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 import shutil
@@ -33,16 +34,34 @@ FILES = {
         f"{RELEASE}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
     ),
 }
-SOURCES = (
-    ("sherpa-onnx Korean Zipformer", ZIPFORMER_PAGE,
-     tuple(file for file in FILES if file.startswith("zipformer/"))),
-    ("pyannote Segmentation 3.0 INT8",
-     "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models",
-     (SEGMENTATION_PATH,)),
-    ("CAM++",
-     "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models#assets",
-     ("campplus.onnx",)),
-)
+
+
+@dataclass(frozen=True)
+class ModelDownload:
+    title: str
+    page: str
+    files: tuple[str, ...]
+    size_summary: str
+
+
+MODELS = {
+    "zipformer": ModelDownload(
+        "Korean Zipformer", ZIPFORMER_PAGE,
+        tuple(file for file in FILES if file.startswith("zipformer/")),
+        "다운로드 약 134.4 MiB · 설치 후 약 134.4 MiB",
+    ),
+    "pyannote": ModelDownload(
+        "Pyannote Segmentation 3.0 INT8",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models",
+        (SEGMENTATION_PATH,),
+        "다운로드 약 6.6 MiB · 설치 후 약 1.5 MiB",
+    ),
+    "campp": ModelDownload(
+        "CAM++", "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models#assets",
+        ("campplus.onnx",),
+        "다운로드 약 27 MiB · 설치 후 약 27 MiB",
+    ),
+}
 REDIRECT_HOSTS = {
     "github.com": {"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
     "huggingface.co": {"cas-bridge.xethub.hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.hf.co",
@@ -76,13 +95,15 @@ class PublisherRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def source_text() -> str:
+def source_text(model: str | None = None) -> str:
+    selected = MODELS.values() if model is None else (MODELS[model],)
     sections = [
-        "\n".join([title, page, *(FILES[file] for file in files)])
-        for title, page, files in SOURCES
+        "\n".join([spec.title, spec.page, *(FILES[file] for file in spec.files)])
+        for spec in selected
     ]
+    origins = {urlsplit(FILES[file]).hostname for spec in selected for file in spec.files}
     routes = ["\n".join([f"{origin}의 공식 다운로드 호스트", *sorted(redirects)])
-              for origin, redirects in REDIRECT_HOSTS.items()]
+              for origin, redirects in REDIRECT_HOSTS.items() if origin in origins]
     return "\n\n".join([*sections, *routes])
 
 
@@ -114,15 +135,21 @@ def download(url: str, target: Path, expected: str | None, report) -> None:
         partial.replace(target)
 
 
-def check_models(root: Path = ROOT) -> list[str]:
-    return [file for file, digest in CHECKSUMS.items() if not matches(root / file, digest)]
+def check_models(root: Path = ROOT, *, model: str | None = None) -> list[str]:
+    files = FILES if model is None else MODELS[model].files
+    return [file for file in files if not matches(root / file, CHECKSUMS[file])]
 
 
-def install_approved_models(report=print, *, root: Path = ROOT) -> None:
-    for file, url in FILES.items():
-        if file != SEGMENTATION_PATH:
-            download(url, root / file, CHECKSUMS[file], report)
+def install_approved_models(report=print, *, root: Path = ROOT, model: str | None = None) -> None:
+    files = FILES if model is None else MODELS[model].files
+    for file in files:
+        if file == SEGMENTATION_PATH:
+            install_segmentation(root, report)
+        else:
+            download(FILES[file], root / file, CHECKSUMS[file], report)
 
+
+def install_segmentation(root: Path, report) -> None:
     segmentation = root / SEGMENTATION_PATH
     expected = CHECKSUMS[SEGMENTATION_PATH]
     if matches(segmentation, expected):
@@ -149,16 +176,20 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download", action="store_true", help="출처를 표시하고 OK 승인 후 다운로드")
     mode.add_argument("--check", action="store_true", help="저장된 모델의 SHA-256만 확인")
+    parser.add_argument("--model", choices=MODELS, help="지정한 모델만 처리")
     args = parser.parse_args()
+    spec = MODELS[args.model] if args.model else None
     if args.check:
-        invalid = check_models()
+        invalid = check_models(model=args.model)
         if invalid:
             print("모델 누락 또는 SHA-256 불일치\n" + "\n".join(invalid), file=sys.stderr)
             return 1
-        print(f"모델 {len(CHECKSUMS)}개 SHA-256 확인 완료 · {ROOT}")
+        label = spec.title if spec else f"모델 파일 {len(FILES)}개"
+        print(f"{label} SHA-256 확인 완료 · {ROOT}")
         return 0
 
-    print(MODEL_SIZE_SUMMARY, source_text(), sep="\n\n", flush=True)
+    size_summary = spec.size_summary if spec else MODEL_SIZE_SUMMARY
+    print(size_summary, source_text(args.model), sep="\n\n", flush=True)
     if not args.download:
         return 0
     if not sys.stdin.isatty():
@@ -168,7 +199,7 @@ def main() -> int:
         if input("\n위 출처에서 모델을 받으려면 OK를 입력하세요: ").strip() != "OK":
             print("모델 다운로드를 취소했습니다.")
             return 0
-        install_approved_models()
+        install_approved_models(model=args.model)
     except (EOFError, KeyboardInterrupt):
         print("\n모델 다운로드를 취소했습니다.")
         return 1

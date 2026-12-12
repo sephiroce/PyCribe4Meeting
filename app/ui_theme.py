@@ -52,9 +52,9 @@ def apply_theme(root) -> None:
               foreground=[("disabled", MUTED)], selectbackground=[("readonly", CONTROL)],
               selectforeground=[("readonly", TEXT)])
     style.configure("TEntry", fieldbackground=CONTROL, insertcolor=TEXT, padding=5)
-    style.configure("TCheckbutton", background=PANEL, indicatorbackground=CONTROL,
-                    indicatorforeground=BLUE)
-    style.map("TCheckbutton", background=[("active", CONTROL)])
+    for choice in ("TCheckbutton", "TRadiobutton"):
+        style.configure(choice, background=PANEL, indicatorbackground=CONTROL, indicatorforeground=BLUE)
+        style.map(choice, background=[("active", CONTROL)])
     style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {
         "sticky": "ns", "children": [("Vertical.Scrollbar.thumb", {"sticky": "nswe"})],
     })])

@@ -10,7 +10,7 @@ import numpy as np
 
 from app.audio import BLOCK, LiveAudio, load_wav
 from app.models import RATE, Settings
-from app.pipeline import TranscriptEvent, Transcription
+from app.pipeline import LoadedModels, TranscriptEvent, Transcription, load_models
 
 
 class Transcript:
@@ -122,11 +122,13 @@ def gpu_metrics() -> tuple[int | None, float | None]:
 
 def run_session(settings: Settings, stop: Event, emit, report, metrics,
                 *, wav: Path | None = None, microphone: str | None = None,
-                include_system: bool = True, audio_level=None) -> Metrics:
+                include_system: bool = True, audio_level=None, models: LoadedModels | None = None) -> Metrics:
     import psutil
 
-    report("모델 불러오는 중…")
-    pipeline = Transcription.load(settings, emit, report)
+    if models is None:
+        report("모델 불러오는 중…")
+        models = load_models(settings, report)
+    pipeline = Transcription(settings, models.segmenter, models.embedding, models.recognizer, emit)
     report(" · ".join(f"{name} {device.upper()}" for name, device in pipeline.devices.items()))
     source = None
     if wav is None:

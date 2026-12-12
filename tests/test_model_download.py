@@ -26,12 +26,41 @@ def test_cli_lists_sources_before_approval(monkeypatch, capsys, args, interactiv
     monkeypatch.setattr(sys, "argv", ["download.py", *args])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: interactive)
     monkeypatch.setattr("builtins.input", confirm)
-    monkeypatch.setattr(download, "install_approved_models", lambda: calls.append("approved"))
+    monkeypatch.setattr(download, "install_approved_models", lambda **_: calls.append("approved"))
     assert download.main() == code
     assert bool(calls) is approved
     if not interactive:
         preview = capsys.readouterr().out
         assert all(url in preview for url in download.FILES.values())
+
+
+def test_cli_displays_and_approves_only_the_selected_model(monkeypatch, capsys):
+    calls = []
+
+    def confirm(prompt):
+        preview = capsys.readouterr().out
+        assert download.FILES["campplus.onnx"] in preview
+        assert download.FILES[download.SEGMENTATION_PATH] not in preview
+        assert download.ZIPFORMER not in preview
+        assert download.MODELS["campp"].size_summary in preview
+        return "OK"
+
+    monkeypatch.setattr(sys, "argv", ["download.py", "--download", "--model", "campp"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr(download, "install_approved_models", lambda *, model: calls.append(model))
+    assert download.main() == 0
+    assert calls == ["campp"]
+
+
+@pytest.mark.parametrize("model", ["zipformer", "pyannote", "campp"])
+def test_selected_model_download_does_not_touch_other_models(monkeypatch, tmp_path, model):
+    downloads = []
+    monkeypatch.setattr(download, "download", lambda url, *_: downloads.append(url))
+    monkeypatch.setattr(download, "install_segmentation", lambda *_: downloads.append(download.FILES[download.SEGMENTATION_PATH]))
+    download.install_approved_models(model=model, root=tmp_path)
+    assert downloads == [download.FILES[file] for file in download.MODELS[model].files]
+    assert download.check_models(tmp_path, model=model) == list(download.MODELS[model].files)
 
 
 def test_rejects_redirect_to_unapproved_host_or_protocol():

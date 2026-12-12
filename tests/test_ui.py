@@ -33,12 +33,15 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
 
     export = tmp_path / "회의록.txt"
     selected = []
+    loaded = object()
     monkeypatch.setattr(Settings, "check_files", lambda self: None)
     monkeypatch.setattr(ui, "list_devices", lambda: [Device("mic", "Desk Mic", False)])
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_: str(export))
     monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda *_, **__: None)
+    monkeypatch.setattr(ui, "load_models", lambda *_: loaded)
 
-    def transcribe(settings, stop, emit, report, metrics, *, microphone, include_system, audio_level):
+    def transcribe(settings, stop, emit, report, metrics, *, microphone, include_system, audio_level, models):
+        assert models is loaded
         selected.append((microphone, include_system, settings.max_speakers))
         audio_level(0, 0.5)
         emit(TranscriptEvent("A", "초안", 0, RATE, False))
@@ -63,6 +66,9 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         controls["장치 새로 고침"].invoke()
         assert selector.current() == 0
 
+        assert controls["시작"].instate(["disabled"])
+        controls["모델 로딩"].invoke()
+        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
         controls["시작"].invoke()
         wait_until(root, lambda: "화자 A   발성 중\n초안" in contents())
         assert controls["전사 편집"].instate(["disabled"])
@@ -130,9 +136,10 @@ def test_waveform_condenses_long_sessions_and_preserves_capture_gaps():
     assert peaks.values[-1] == 0.5
 
 
-def test_model_review_requires_confirmation_before_downloading(monkeypatch):
+def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(monkeypatch):
     pytest.importorskip("tkinter")
     from app import ui
+    from scripts.download import FILES, MODELS
 
     try:
         root = ui.tk.Tk()
@@ -141,29 +148,52 @@ def test_model_review_requires_confirmation_before_downloading(monkeypatch):
 
     accepted = False
     downloaded = []
+    load_attempts = []
     monkeypatch.setattr(ui, "list_devices", lambda: [])
     monkeypatch.setattr(ui.messagebox, "askokcancel", lambda *_a, **_kw: accepted)
 
     def check_files(self):
-        if not downloaded:
+        if set(downloaded) != set(MODELS):
             raise FileNotFoundError
 
+    def load(*_):
+        load_attempts.append(True)
+        if len(load_attempts) == 1:
+            raise ValueError("Simulated load failure")
+        return object()
+
     monkeypatch.setattr(Settings, "check_files", check_files)
-    monkeypatch.setattr(ui, "install_approved_models", lambda report: downloaded.append(True))
+    monkeypatch.setattr(ui, "install_approved_models", lambda report, *, model: downloaded.append(model))
+    monkeypatch.setattr(ui, "load_models", load)
     try:
         ui.configure_window(root, Settings({}))
         controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
         assert controls["시작"].instate(["disabled"])
-        assert not downloaded
-        controls["모델 출처"].invoke()
-        dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
-        download = next(w for w in widgets(dialog)
-                        if isinstance(w, ui.ttk.Button) and w.cget("text") == "모델 다운로드")
-        download.invoke()
-        assert not downloaded
-        accepted = True
-        download.invoke()
+        assert controls["모델 로딩"].instate(["disabled"])
+        for index, model in enumerate(("campp", "pyannote", "zipformer")):
+            controls["모델 출처"].invoke()
+            dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+            choice = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton) and w.cget("value") == model)
+            choice.invoke()
+            addresses = next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text)).get("1.0", "end")
+            assert all((url in addresses) == (file in MODELS[model].files) for file, url in FILES.items())
+            button = next(w for w in widgets(dialog)
+                          if isinstance(w, ui.ttk.Button) and w.cget("text") == "선택 모델 다운로드")
+            if index == 0:
+                button.invoke()
+                assert not downloaded
+                accepted = True
+            button.invoke()
+            wait_until(root, lambda: controls["모델 출처"].instate(["!disabled"]))
+            assert len(downloaded) == index + 1 and downloaded[-1] == model
+            assert controls["시작"].instate(["disabled"])
+        assert not load_attempts
+        controls["모델 로딩"].invoke()
+        assert controls["시작"].instate(["disabled"])
+        wait_until(root, lambda: controls["모델 로딩"].instate(["!disabled"]))
+        assert controls["시작"].instate(["disabled"])
+        controls["모델 로딩"].invoke()
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
-        assert downloaded == [True]
+        assert len(load_attempts) == 2
     finally:
         root.destroy()

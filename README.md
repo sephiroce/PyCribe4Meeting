@@ -7,7 +7,8 @@ Windows 11에서 PC의 시스템 소리나 선택한 마이크의 한국어 음�
 1. **Windows 11 x64**와 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12 계열을 지원하는 NVIDIA 드라이버를 준비합니다. [ONNX Runtime CUDA 요구사항](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 2. [GitHub Releases](https://github.com/sephiroce/verbatim_transcript/releases/latest)에서 `VerbatimTranscript-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
 3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. 설치 화면에서 예상 용량을 확인하고 **CPU** 또는 **NVIDIA GPU 가속**을 선택합니다. Python이 포함되어 있으며 설치 중에 선택한 실행 환경에 필요한 패키지를 받습니다.
-4. 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**에서 배포처와 실제 파일 주소를 검토합니다. 다운로드를 승인하면 기본 모델 파일 6개를 받고 SHA-256을 검증합니다.
+4. 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**에서 Korean Zipformer, Pyannote, CAM++를 하나씩 선택합니다. 모델마다 배포 주소를 검토하고 다운로드를 승인합니다.
+5. 세 모델의 파일이 준비되면 **모델 로딩**을 누릅니다. 로딩이 완료되면 **시작**이 활성화됩니다.
 
 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
 
@@ -28,24 +29,24 @@ CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패
 
 ## 모델 다운로드 승인
 
-**모델 출처** 창에 각 모델의 배포 페이지, 실제 파일 주소, 리디렉션을 허용하는 HTTPS 호스트가 표시됩니다. **모델 다운로드**를 누르고 확인 창에서 **확인**을 선택해야 전송을 시작합니다. 초기 설치와 앱 실행 시에는 모델을 자동으로 받지 않습니다.
+**모델 출처** 창에서 모델을 선택하면 용량, 배포 페이지, 실제 파일 주소와 공식 전송 호스트가 표시됩니다. **선택 모델 다운로드**를 누르고 승인하면 해당 모델의 파일만 받습니다. Korean Zipformer는 인식에 필요한 파일 4개를 한 모델로 받습니다. 각 파일의 SHA-256을 검증하며 이미 검증된 파일은 건너뜁니다.
 
 명령줄을 쓸 때는 먼저 주소 목록을 확인합니다. 아래 명령은 설치 경로에서 실행하며, 소스 체크아웃에서는 `.\python\python.exe` 대신 `.\.venv\Scripts\python.exe`를 사용합니다.
 
 ```powershell
-.\python\python.exe -I -X utf8 scripts\download.py
-.\python\python.exe -I -X utf8 scripts\download.py --download
-.\python\python.exe -I -X utf8 scripts\download.py --check
+.\python\python.exe -I -X utf8 scripts\download.py --model zipformer
+.\python\python.exe -I -X utf8 scripts\download.py --model zipformer --download
+.\python\python.exe -I -X utf8 scripts\download.py --model zipformer --check
 ```
 
-첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
+첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. `--model`은 `zipformer`, `pyannote`, `campp`를 지원합니다. 옵션을 생략하면 세 모델을 대상으로 합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
 
 Korean Zipformer는 Hugging Face에서, Pyannote와 CAM++는 GitHub에서 받습니다. 다운로드는 `huggingface.co`와 `github.com`의 HTTPS 주소에서 시작합니다. Hugging Face의 `us.aws.cdn.hf.co` 같은 공식 전송 호스트는 해당 서비스의 리디렉션에서만 허용합니다. 앱은 출처 화면에 표시된 호스트와 모델의 SHA-256을 확인합니다. [Hugging Face 다운로드 문서](https://huggingface.co/docs/hub/en/models-downloading)
 
 ## Windows에서 자막 띄우기
 
 1. 상단 **입력**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크를 쓰는 경우 장치도 선택합니다. 목록에 장치가 없으면 **장치 새로 고침**을 누릅니다. **화자 수**는 **자동** 또는 최대 인원을 선택합니다. 자동은 설정 파일의 기본 상한 내에서 실시간으로 화자를 추정합니다.
-2. **시작**을 누르면 중앙에 화자별 전사 카드가 나타납니다. 발화가 끝나면 카드에 세션 시작 기준 시작·종료 시간이 표시됩니다. 하단에는 입력 파형, 화자별 발언 구간, 누적 시간이 표시됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
+2. **모델 로딩**이 끝난 뒤 **시작**을 누릅니다. 중앙에는 화자별 전사 카드와 발성 상태가 표시되고, 하단에는 입력 파형, 화자별 발언 구간, 누적 시간이 표시됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
 3. 전사 중 **화자 이름**을 누르면 이미 감지한 화자의 표시 이름을 바꿀 수 있습니다. 변경한 이름은 앞서 나온 발화와 이후 발화, 하단 구간, TXT에 반영됩니다.
 4. **중지** 후 **전사 편집**에서 문장을 수정하고 **적용**을 누른 뒤 **TXT 저장**을 선택합니다. TXT에는 본문과 화자별 발언 시간 합계가 포함됩니다.
 

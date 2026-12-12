@@ -29,6 +29,34 @@ class Utterance:
     last_update: tuple[str, bool, bool] | None = None
 
 
+@dataclass(frozen=True)
+class LoadedModels:
+    segmenter: PyannoteSegmentation
+    embedding: CamEmbedding | SherpaEmbedding
+    recognizer: object
+
+
+def load_models(settings: Settings, report=lambda _: None) -> LoadedModels:
+    settings.check_files()
+    cuda_available = {settings.segmentation_device, settings.embedding_device} != {"cpu"} and prepare_cuda(report)
+    segmenter = PyannoteSegmentation(
+        settings.models["segmentation"], settings.threads, settings.segmentation_device,
+        cuda_available, report,
+    )
+    embedding = None
+    if cuda_available and settings.embedding_device != "cpu":
+        try:
+            embedding = CamEmbedding(
+                settings.models["embedding"], settings.threads, settings.embedding_device,
+                cuda_available, report,
+            )
+        except ValueError as exc:
+            report(f"CAM++: Sherpa CPU 추출기를 사용합니다 · {exc}")
+    if embedding is None or embedding.device == "cpu":
+        embedding = SherpaEmbedding(settings.models["embedding"], settings.threads)
+    return LoadedModels(segmenter, embedding, load_recognizer(settings))
+
+
 class Transcription:
     def __init__(self, settings: Settings, segmenter, embedding, recognizer, emit):
         self.segmenter = segmenter
@@ -48,29 +76,6 @@ class Transcription:
         self.overlap_samples = 0
         self.speaker_samples: Counter[str] = Counter()
         self.last_speaker: str | None = None
-
-    @classmethod
-    def load(cls, settings: Settings, emit, report=lambda _: None) -> "Transcription":
-        settings.check_files()
-        cuda_available = (
-            {settings.segmentation_device, settings.embedding_device} != {"cpu"} and prepare_cuda(report)
-        )
-        segmenter = PyannoteSegmentation(
-            settings.models["segmentation"], settings.threads, settings.segmentation_device,
-            cuda_available, report,
-        )
-        embedding = None
-        if cuda_available and settings.embedding_device != "cpu":
-            try:
-                embedding = CamEmbedding(
-                    settings.models["embedding"], settings.threads, settings.embedding_device,
-                    cuda_available, report,
-                )
-            except ValueError as exc:
-                report(f"CAM++: Sherpa CPU 추출기를 사용합니다 · {exc}")
-        if embedding is None or embedding.device == "cpu":
-            embedding = SherpaEmbedding(settings.models["embedding"], settings.threads)
-        return cls(settings, segmenter, embedding, load_recognizer(settings), emit)
 
     @property
     def devices(self) -> dict[str, str]:
