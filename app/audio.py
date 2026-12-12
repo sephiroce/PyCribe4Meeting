@@ -12,6 +12,7 @@ import numpy as np
 from scipy.io import wavfile
 from scipy.signal import butter, correlate, resample_poly, sosfilt
 
+from app.capture_buffer import CaptureBuffer, CapturePause
 from app.models import RATE
 
 CAPTURE_RATE = 48_000
@@ -51,6 +52,14 @@ def soundcard():
 def list_devices() -> list[Device]:
     with soundcard() as sc:
         return [Device(d.id, d.name, d.isloopback) for d in sc.all_microphones(include_loopback=True)]
+
+
+def default_microphone_id() -> str | None:
+    with soundcard() as sc:
+        try:
+            return sc.default_microphone().id
+        except (OSError, RuntimeError):
+            return None
 
 
 def load_wav(path: Path) -> np.ndarray:
@@ -139,8 +148,6 @@ class Endpoint:
                                     self.dropped += delta
                         previous_end = start + len(samples)
                         with self.lock:
-                            if len(self.blocks) == BUFFER_BLOCKS:
-                                self.dropped += len(self.blocks.popleft()[1])
                             self.blocks.append((start, samples))
         except Exception as exc:
             if not self.done.is_set():
@@ -166,30 +173,59 @@ class Endpoint:
 
 
 class LiveAudio:
-    def __init__(self, microphone: str | None, report, *, include_system: bool = True):
+    def __init__(self, microphone: str | None, report, *, include_system: bool = True,
+                 use_default_microphone: bool = False):
         self.microphone = microphone
+        self.use_default_microphone = use_default_microphone
         self.include_system = include_system
         self.report = report
         self.dropped = 0
+        self.buffer = CaptureBuffer(BUFFER_BLOCKS)
 
-    def blocks(self, stop: Event):
+    def blocks(self, stop: Event, pause: CapturePause | None = None):
+        cancelled = Event()
         epoch = time.perf_counter()
+
+        def collect():
+            cursor = 0
+            try:
+                for audio in self.capture_blocks(stop, cancelled, epoch):
+                    for block in pause.keep(audio, cursor, epoch) if pause else (audio,):
+                        self.buffer.put(block)
+                    cursor += len(audio)
+            except Exception as exc:
+                self.buffer.finish(exc)
+            else:
+                self.buffer.finish()
+
+        collector = Thread(target=collect, daemon=True, name="Audio capture buffer")
+        collector.start()
+        try:
+            while (block := self.buffer.get()) is not None:
+                yield block
+        finally:
+            cancelled.set()
+            self.buffer.close()
+            collector.join(timeout=1)
+
+    def capture_blocks(self, stop: Event, cancelled: Event, epoch: float):
         cursor = 0
         next_scan = 0.0
         stop_at = None
         endpoints: dict[Device, Endpoint] = {}
         mixer = Mixer()
         try:
-            while True:
+            while not cancelled.is_set():
                 now = time.perf_counter()
                 if stop.is_set() and stop_at is None:
                     stop_at = round((now - epoch) * RATE)
                 if stop_at is not None and cursor >= stop_at:
                     break
                 if stop_at is None and now >= next_scan:
+                    microphone = default_microphone_id() if self.use_default_microphone else self.microphone
                     devices = {
                         d for d in list_devices()
-                        if (d.loopback and self.include_system) or (not d.loopback and d.id == self.microphone)
+                        if (d.loopback and self.include_system) or (not d.loopback and d.id == microphone)
                     }
                     changed = next_scan == 0
                     for device in list(endpoints):
@@ -220,13 +256,6 @@ class LiveAudio:
                         stop.wait(wait)
                     else:
                         time.sleep(wait)
-                    continue
-                if available - cursor > BUFFER_BLOCKS * BLOCK:
-                    # Keep the backlog bounded. Skip stale audio after severe overload.
-                    skipped = available - cursor - 2 * BLOCK
-                    cursor += skipped
-                    self.dropped += skipped
-                    yield skipped
                     continue
                 render = np.zeros(block_end - cursor, dtype=np.float32)
                 mic = None

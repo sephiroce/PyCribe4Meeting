@@ -1,12 +1,12 @@
 # 회의록 속기
 
-Windows 11에서 PC의 시스템 소리나 선택한 마이크의 한국어 음성을 실시간 전사합니다. 화자별 자막과 누적 발언 시간을 표시하고, 중지한 뒤 본문을 편집하여 TXT로 저장할 수 있습니다. 모델과 실행 환경을 설치하면 전사는 오프라인에서 동작합니다.
+Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어 음성을 실시간 전사합니다. 화자별 자막과 누적 발언 시간을 표시하고, 세션을 종료한 뒤 본문을 편집하여 TXT로 저장할 수 있습니다. 모델과 실행 환경을 설치하면 전사는 오프라인에서 동작합니다.
 
 ## Windows 11 설치
 
 1. **Windows 11 x64**와 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12 계열을 지원하는 NVIDIA 드라이버를 준비합니다. [ONNX Runtime CUDA 요구사항](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 2. [GitHub Releases](https://github.com/sephiroce/verbatim_transcript/releases/latest)에서 `VerbatimTranscript-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
-3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. 설치 화면에서 예상 용량을 확인하고 **CPU** 또는 **NVIDIA GPU 가속**을 선택합니다. Python이 포함되어 있으며 설치 중에 선택한 실행 환경에 필요한 패키지를 받습니다.
+3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. 설치 마법사는 CUDA 12를 지원하는 NVIDIA 드라이버를 감지하면 **NVIDIA GPU 가속**을 기본 선택합니다. 현재 드라이버와 선택한 환경의 예상 용량을 확인할 수 있습니다. Python이 포함되어 있으며 설치 중에 실행 환경에 필요한 패키지를 받습니다. [NVIDIA CUDA 12 호환 드라이버](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/)
 4. 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**에서 Korean Zipformer, Pyannote, CAM++를 하나씩 선택합니다. 모델마다 배포 주소를 검토하고 다운로드를 승인합니다.
 5. 세 모델의 파일이 준비되면 **모델 로딩**을 누릅니다. 로딩이 완료되면 **시작**이 활성화됩니다.
 
@@ -45,12 +45,16 @@ Korean Zipformer는 Hugging Face에서, Pyannote와 CAM++는 GitHub에서 받습
 
 ## Windows에서 자막 띄우기
 
-1. 상단 **입력**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크를 쓰는 경우 장치도 선택합니다. 목록에 장치가 없으면 **장치 새로 고침**을 누릅니다. **화자 수**는 **자동** 또는 최대 인원을 선택합니다. 자동은 설정 파일의 기본 상한 내에서 실시간으로 화자를 추정합니다.
-2. **모델 로딩**이 끝난 뒤 **시작**을 누릅니다. 중앙에는 화자별 전사 카드와 발성 상태가 표시되고, 하단에는 입력 파형, 화자별 발언 구간, 누적 시간이 표시됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
-3. 전사 중 **화자 이름**을 누르면 이미 감지한 화자의 표시 이름을 바꿀 수 있습니다. 변경한 이름은 앞서 나온 발화와 이후 발화, 하단 구간, TXT에 반영됩니다.
-4. **중지** 후 **전사 편집**에서 문장을 수정하고 **적용**을 누른 뒤 **TXT 저장**을 선택합니다. TXT에는 본문과 화자별 발언 시간 합계가 포함됩니다.
+1. **입력 및 모델**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크는 Windows의 기본 입력 장치를 사용합니다. **화자 수**는 **자동** 또는 최대 인원을 선택합니다.
+2. **모델 로딩** 후 **시작**을 누릅니다. 로딩한 모델은 앱을 열어 둔 동안 다음 세션에도 재사용됩니다. 새 세션을 시작하기 전에 이전 전사가 지워진다는 안내와 TXT 저장 여부를 묻는 창이 표시됩니다.
+3. **일시 정지** 중의 소리는 전사에서 제외됩니다. **재개**하면 같은 세션에서 이어서 전사합니다. **화자 이름**에서 표시 이름을 바꾸면 카드, 구간, TXT에 반영됩니다.
+4. **종료**하면 대기 오디오까지 처리하고 연속된 같은 화자의 전사 카드를 합칩니다. **전사 편집**에서 교정한 뒤 **TXT 저장**을 선택하면 본문과 화자별 발언 시간 합계가 저장됩니다.
 
-상단의 **회의 자료** 영역은 준비 중입니다.
+**패널** 메뉴에서 배치 방향과 순서를 바꾸거나 패널을 별도 창으로 분리할 수 있습니다. 제목을 끌어 패널 순서를 바꾸고, 패널 사이 구분선을 끌어 크기를 조절합니다. **화자별 발언 구간**의 파형은 각 화자의 색을 사용하고, 목록을 스크롤해도 위에 고정됩니다.
+
+전사가 입력을 따라잡지 못하면 대기 오디오를 메모리에 보관하고, 밀리는 구간이 길어지면 임시 파일에 순서대로 기록합니다. 종료 시의 대기 시간은 남은 오디오 양에 따라 달라집니다.
+
+**회의 자료** 패널은 준비 중입니다.
 
 Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공유 모드 루프백으로 수집합니다. 기본 장치를 바꾸거나 앱을 서로 다른 장치로 보내도 같은 세션에서 처리하도록 구성했습니다. 보호된 재생이나 독점 모드 스트림의 캡처 범위는 Windows와 드라이버의 제약을 따릅니다. [Microsoft WASAPI 루프백 문서](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording)
 
@@ -92,7 +96,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 | 발화 구간 및 말 겹침 감지 | sherpa-onnx 배포 pyannote segmentation 3.0 INT8. 짧은 간격으로 이동하는 창의 중앙 구간을 확정합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models), [원본 가중치 MIT](https://huggingface.co/pyannote/segmentation-3.0) |
 | 세션 화자 추적 | CAM++로 목소리 특징을 비교해 시간 창이 바뀌거나 화자가 다시 등장할 때 ID를 유지합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models), [3D-Speaker, Apache-2.0](https://github.com/modelscope/3D-Speaker) |
 
-Zipformer는 CPU에서 실행합니다. Pyannote와 CAM++의 `auto`는 시작할 때 CPU와 CUDA 추론 시간을 비교하고, CUDA가 10% 이상 빠른 경우 모델별로 선택합니다. CUDA 초기화나 추론이 실패한 모델은 CPU로 전환합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+Zipformer는 CPU에서 실행합니다. Pyannote와 CAM++는 기본으로 CUDA를 우선 사용하고, 초기화나 추론이 실패한 모델은 CPU로 전환합니다. 설정을 `auto`로 변경하면 CPU와 CUDA 추론 속도를 비교해 장치를 선택합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
 ## Linux 유닛 테스트
 

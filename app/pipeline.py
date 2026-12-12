@@ -8,6 +8,8 @@ from app.inference import prepare_cuda
 from app.models import RATE, CamEmbedding, PyannoteSegmentation, Settings, SherpaEmbedding, load_recognizer
 from app.tracking import UNKNOWN_SPEAKER, SpeakerTracker
 
+MAX_UTTERANCE_SAMPLES = 45 * RATE
+
 
 @dataclass(frozen=True)
 class TranscriptEvent:
@@ -58,10 +60,11 @@ def load_models(settings: Settings, report=lambda _: None) -> LoadedModels:
 
 
 class Transcription:
-    def __init__(self, settings: Settings, segmenter, embedding, recognizer, emit):
+    def __init__(self, settings: Settings, segmenter, embedding, recognizer, emit, speaker_activity=None):
         self.segmenter = segmenter
         self.recognizer = recognizer
         self.emit = emit
+        self.speaker_activity = speaker_activity
         self.tracker = SpeakerTracker(embedding, settings.speaker_threshold, settings.max_speakers)
         self.hop = round(settings.hop_seconds * RATE)
         self.lookahead = round(settings.lookahead_seconds * RATE)
@@ -139,6 +142,8 @@ class Transcription:
                     self.last_speaker = None
                     continue
                 speakers = [assignment[int(track)] for track in tracks]
+                if self.speaker_activity is not None:
+                    self.speaker_activity(start + first, start + last, tuple(speakers))
                 speaker = speakers[0]
                 possible_overlap = len(speakers) > 1
                 if possible_overlap:
@@ -159,7 +164,7 @@ class Transcription:
 
         self.decode(list(self.active.values()))
         for speaker, item in list(self.active.items()):
-            if start + region.stop - item.end >= self.endpoint or item.end - item.start >= RATE * 20:
+            if start + region.stop - item.end >= self.endpoint or item.end - item.start >= MAX_UTTERANCE_SAMPLES:
                 self.finish_speaker(speaker)
             else:
                 text = self.recognizer.get_result(item.stream).strip()
@@ -186,10 +191,12 @@ class Transcription:
 
     def finish_speaker(self, speaker: str) -> None:
         item = self.active.pop(speaker)
-        item.stream.accept_waveform(RATE, np.zeros(RATE // 2, dtype=np.float32))
+        item.stream.accept_waveform(RATE, np.zeros(RATE, dtype=np.float32))
         item.stream.input_finished()
         self.decode([item])
         text = self.recognizer.get_result(item.stream).strip()
+        if item.last_update and item.last_update[0].startswith(text):
+            text = item.last_update[0]
         self.emit(TranscriptEvent(speaker, text, item.start, item.end, final=True,
                                   possible_overlap=item.possible_overlap, speaking=False))
 

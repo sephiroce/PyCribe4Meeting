@@ -1,5 +1,6 @@
 """Shared session runner and transcript storage for the CLI and caption window."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import groupby
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -9,8 +10,10 @@ import time
 import numpy as np
 
 from app.audio import BLOCK, LiveAudio, load_wav
+from app.capture_buffer import CapturePause
 from app.models import RATE, Settings
 from app.pipeline import LoadedModels, TranscriptEvent, Transcription, load_models
+from app.tracking import UNKNOWN_SPEAKER
 
 
 class Transcript:
@@ -24,13 +27,16 @@ class Transcript:
         self.saved_speaker_names: dict[str, str] = {}
         self.edited_text: str | None = None
         self.saved_edited_text: str | None = None
+        self.merged: list[TranscriptEvent] | None = None
+        self.saved_merge = False
 
     @property
     def has_unsaved(self) -> bool:
         return (len(self.final) > self.saved_count
                 or self.speaker_seconds != self.saved_speaker_seconds
                 or self.speaker_names != self.saved_speaker_names
-                or self.edited_text != self.saved_edited_text)
+                or self.edited_text != self.saved_edited_text
+                or (self.merged is not None and len(self.merged) < len(self.final) and not self.saved_merge))
 
     def update(self, event: TranscriptEvent) -> None:
         if event.final:
@@ -43,8 +49,20 @@ class Transcript:
     def text(self) -> str:
         if self.edited_text is not None:
             return self.edited_text
-        ordered = sorted(self.final, key=lambda item: item.start)
+        ordered = self.merged if self.merged is not None else sorted(self.final, key=lambda item: item.start)
         return "".join(f"{self.speaker_label(item.speaker)}: {item.text}\n" for item in ordered)
+
+    def finish(self) -> None:
+        self.partial.clear()
+        ordered = sorted(self.final, key=lambda item: item.start)
+        self.merged = []
+        for speaker, group in groupby(ordered, key=lambda item: item.speaker):
+            turns = list(group)
+            if len(turns) == 1 or speaker == UNKNOWN_SPEAKER:
+                self.merged.extend(turns)
+            else:
+                self.merged.append(replace(turns[0], text=" ".join(turn.text for turn in turns),
+                                           end=max(turn.end for turn in turns)))
 
     def speaker_label(self, speaker: str) -> str:
         name = self.speaker_names.get(speaker)
@@ -68,6 +86,7 @@ class Transcript:
         self.saved_speaker_seconds = self.speaker_seconds.copy()
         self.saved_speaker_names = self.speaker_names.copy()
         self.saved_edited_text = self.edited_text
+        self.saved_merge = self.merged is not None
 
 
 def format_duration(seconds: float) -> str:
@@ -88,6 +107,7 @@ class Metrics:
     vram_mib: float | None
     devices: dict[str, str]
     speaker_seconds: dict[str, float]
+    pending_seconds: float = 0.0
 
     @property
     def rtf(self) -> float:
@@ -122,18 +142,21 @@ def gpu_metrics() -> tuple[int | None, float | None]:
 
 def run_session(settings: Settings, stop: Event, emit, report, metrics,
                 *, wav: Path | None = None, microphone: str | None = None,
-                include_system: bool = True, audio_level=None, models: LoadedModels | None = None) -> Metrics:
+                include_system: bool = True, use_default_microphone: bool = False,
+                pause: CapturePause | None = None, audio_level=None, speaker_activity=None,
+                models: LoadedModels | None = None) -> Metrics:
     import psutil
 
     if models is None:
         report("모델 불러오는 중…")
         models = load_models(settings, report)
-    pipeline = Transcription(settings, models.segmenter, models.embedding, models.recognizer, emit)
+    pipeline = Transcription(settings, models.segmenter, models.embedding, models.recognizer, emit, speaker_activity)
     report(" · ".join(f"{name} {device.upper()}" for name, device in pipeline.devices.items()))
     source = None
     if wav is None:
-        source = LiveAudio(microphone, report, include_system=include_system)
-        blocks = source.blocks(stop)
+        source = LiveAudio(microphone, report, include_system=include_system,
+                           use_default_microphone=use_default_microphone)
+        blocks = source.blocks(stop, pause)
     else:
         audio = load_wav(wav)
         report(f"WAV 전사 중 · {wav.name}")
@@ -160,6 +183,7 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
             pipeline.overlap_samples / RATE, source.dropped if source else 0,
             process.cpu_percent(), peak_rss, utilization, peak_vram, devices,
             {speaker: samples / RATE for speaker, samples in sorted(pipeline.speaker_samples.items())},
+            source.buffer.frames / RATE if source else 0,
         )
 
     try:

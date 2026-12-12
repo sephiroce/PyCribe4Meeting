@@ -8,6 +8,8 @@ ManifestDPIAware true
 !include "Sections.nsh"
 !include "x64.nsh"
 !include "nsDialogs.nsh"
+!include "TextFunc.nsh"
+!include "WordFunc.nsh"
 
 !define PRODUCT_NAME "회의록 속기"
 !define START_LINK "${PRODUCT_NAME}.lnk"
@@ -36,6 +38,7 @@ Var Failure
 Var InstallMode
 Var SetupHeadingFont
 Var RuntimeChoice
+Var DriverVersion
 
 !define MUI_ABORTWARNING
 !define MUI_BGCOLOR "${SETUP_PANEL}"
@@ -102,12 +105,19 @@ Function SetupOptions
     ${NSD_CreateDropList} 7% 43u 86% 55u ""
     Pop $RuntimeChoice
     ${NSD_CB_AddString} $RuntimeChoice "CPU  ·  약 ${CPU_INSTALL_SIZE}"
+    StrCmp $DriverVersion "" driver_choice_done
     ${NSD_CB_AddString} $RuntimeChoice "NVIDIA GPU 가속 (CUDA 12)  ·  약 ${GPU_INSTALL_SIZE}"
+driver_choice_done:
     SetCtlColors $RuntimeChoice "${SETUP_TEXT}" "233241"
     SectionGetFlags ${GpuFiles} $0
     IntOp $0 $0 & ${SF_SELECTED}
     SendMessage $RuntimeChoice ${CB_SETCURSEL} $0 0
-    !insertmacro SetupLabel 74u 33u "선택한 Python 실행 환경은 앱 폴더 안에 설치됩니다." "${SETUP_MUTED}"
+    StrCmp $DriverVersion "" show_cpu_setup
+    !insertmacro SetupLabel 74u 33u "NVIDIA 드라이버 $DriverVersion 확인 · GPU 가속을 기본 선택했습니다." "${SETUP_BLUE}"
+    Goto show_model_setup
+show_cpu_setup:
+    !insertmacro SetupLabel 74u 33u "CPU 실행 환경을 설치합니다. GPU를 쓰려면 CUDA 12를 지원하는 NVIDIA 드라이버가 필요합니다." "${SETUP_MUTED}"
+show_model_setup:
     !insertmacro SetupLabel 112u 33u "설치가 끝난 뒤 모델 출처를 확인하고 다운로드를 승인할 수 있습니다." "${SETUP_MUTED}"
     nsDialogs::Show
 FunctionEnd
@@ -265,12 +275,16 @@ detect_gpu:
     StrCpy $1 "$WINDIR\Sysnative\nvidia-smi.exe"
     IfFileExists "$1" 0 no_gpu
 check_gpu:
-    nsExec::ExecToStack /TIMEOUT=5000 '"$1" -L'
+    nsExec::ExecToStack /TIMEOUT=5000 '"$1" --query-gpu=driver_version --format=csv,noheader'
     Pop $0
     Pop $2
     StrCmp $0 0 0 no_gpu
-    StrCpy $2 $2 4
-    StrCmp $2 "GPU " 0 no_gpu
+    ${TrimNewLines} "$2" $2
+    ${WordFind} "$2" "$\r$\n" "+1" $2
+    StrCmp $2 "" no_gpu
+    ${VersionCompare} "$2" "528.33" $0
+    StrCmp $0 2 no_gpu
+    StrCpy $DriverVersion $2
     !insertmacro SelectSection ${GpuFiles}
 no_gpu:
 FunctionEnd

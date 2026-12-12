@@ -28,6 +28,13 @@ def main() -> None:
     args = parser.parse_args()
     check_private_runtime()
     use_cuda = sys.platform == "win32" and not args.cpu_only
+    if use_cuda:
+        sys.path.insert(0, str(ROOT))
+        from app.inference import windows_cuda_driver
+
+        use_cuda = windows_cuda_driver()
+        if not use_cuda:
+            print("CUDA 12를 지원하는 NVIDIA 드라이버를 확인할 수 없어 CPU 실행 환경을 설치합니다.", flush=True)
     runtime = "onnxruntime-gpu[cuda,cudnn]==1.23.2" if use_cuda else "onnxruntime==1.23.2"
     other_runtime = "onnxruntime" if use_cuda else "onnxruntime-gpu"
 

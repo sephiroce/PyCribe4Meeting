@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class Settings:
     models: dict[str, Path]
     threads: int = 2
-    segmentation_device: str = "auto"
-    embedding_device: str = "auto"
+    segmentation_device: str = "cuda"
+    embedding_device: str = "cuda"
     speaker_threshold: float = 0.65
     max_speakers: int = 8
     hop_seconds: float = 0.75

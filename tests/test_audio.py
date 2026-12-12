@@ -1,4 +1,4 @@
-from threading import Lock
+from threading import Event, Lock
 from collections import deque
 
 import numpy as np
@@ -97,7 +97,7 @@ def test_live_mixes_endpoints_refreshes_inventory_and_drains_on_stop(monkeypatch
     stop = Stop()
     messages = []
     live = audio.LiveAudio(None, messages.append)
-    stream = live.blocks(stop)
+    stream = live.capture_blocks(stop, Event(), 0.0)
     np.testing.assert_allclose(next(stream), 0.3)
     while elapsed < 1.1:
         block = next(stream)
@@ -107,3 +107,40 @@ def test_live_mixes_endpoints_refreshes_inventory_and_drains_on_stop(monkeypatch
     tail = list(stream)
     assert sum(len(block) for block in tail) >= 2 * BLOCK
     assert live.dropped == 0
+
+
+def test_capture_buffer_spools_and_replays_without_dropping_blocks(monkeypatch):
+    from app import capture_buffer
+
+    monkeypatch.setattr(capture_buffer, "FILE_LIMIT", BLOCK * 4 * 16)
+    buffer = capture_buffer.CaptureBuffer(50)
+    try:
+        for index in range(160):
+            buffer.put(np.full(BLOCK, index, dtype=np.float32))
+        buffer.put(0)
+        buffer.finish()
+        assert buffer.frames == 160 * BLOCK
+        assert len(buffer.files) > 1
+        for index in range(160):
+            np.testing.assert_array_equal(buffer.get(), np.full(BLOCK, index))
+        assert buffer.get() == 0
+        assert buffer.get() is None
+        assert buffer.frames == 0
+        assert not buffer.files
+    finally:
+        buffer.close()
+
+
+def test_pause_excludes_only_audio_between_recording_timestamps(monkeypatch):
+    from app import capture_buffer
+
+    clock = iter((0.25, 0.5))
+    monkeypatch.setattr(capture_buffer, "perf_counter", lambda: next(clock))
+    pause = capture_buffer.CapturePause()
+    pause.set(True)
+    pause.set(False)
+    samples = np.arange(RATE, dtype=np.float32)
+    before, cut, after = list(pause.keep(samples, 0, 0.0))
+    np.testing.assert_array_equal(before, samples[:RATE // 4])
+    assert cut == 0
+    np.testing.assert_array_equal(after, samples[RATE // 2:])

@@ -41,6 +41,7 @@ def apply_theme(root) -> None:
     style.configure("Recording.TLabel", foreground=RED, font=(FONT, 11, "bold"))
     style.configure("Clock.TLabel", font=("Segoe UI", 28, "bold"))
     style.configure("TButton", background=CONTROL, padding=(10, 6), anchor="center")
+    style.configure("Panel.TButton", padding=(4, 2), font=(FONT, 9))
     style.configure("Primary.TButton", background="#245483", foreground=TEXT, font=(FONT, 11, "bold"))
     style.configure("Stop.TButton", background="#724039", foreground=TEXT, font=(FONT, 11, "bold"))
     style.map("TButton", background=[("disabled", PANEL), ("pressed", PANEL), ("active", BORDER)],

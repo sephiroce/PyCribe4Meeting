@@ -13,6 +13,6 @@
   "hop_seconds": 0.75,
   "lookahead_seconds": 0.75,
   "endpoint_seconds": 0.65,
-  "segmentation_device": "auto",
-  "embedding_device": "auto"
+  "segmentation_device": "cuda",
+  "embedding_device": "cuda"
 }

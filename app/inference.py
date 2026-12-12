@@ -1,5 +1,6 @@
 """ONNX Runtime device selection for the diarization models."""
 from importlib.metadata import PackageNotFoundError, distribution
+from ctypes import byref, c_int
 import os
 from statistics import median
 import sys
@@ -17,6 +18,19 @@ CUDA_OPTIONS = {
 }
 
 
+def windows_cuda_driver() -> bool:
+    from ctypes import WinDLL
+
+    try:
+        driver = WinDLL("nvcuda.dll")
+        version = c_int()
+        count = c_int()
+        return (driver.cuInit(0) == 0 and driver.cuDriverGetVersion(byref(version)) == 0
+                and version.value >= 12000 and driver.cuDeviceGetCount(byref(count)) == 0 and count.value > 0)
+    except (OSError, AttributeError):
+        return False
+
+
 def prepare_cuda(report):
     import onnxruntime as ort
 
@@ -24,6 +38,9 @@ def prepare_cuda(report):
     if available:
         try:
             if sys.platform == "win32":
+                if not windows_cuda_driver():
+                    report("CUDA 12를 지원하는 NVIDIA 드라이버를 확인할 수 없어 CPU로 실행합니다.")
+                    return False
                 add_cudnn_search_paths()
             ort.preload_dlls(directory="")
         except OSError as exc:
@@ -79,7 +96,10 @@ class OnnxModel:
             return
         try:
             gpu = self.create(CUDA)
-            gpu_ms = self.measure(gpu, sample)
+            if self.request == "cuda":
+                gpu.run(None, {self.input_name: sample})
+            else:
+                gpu_ms = self.measure(gpu, sample)
         except Exception as exc:
             reason = str(exc).split("\n", 1)[0][:240]
             self.report(f"{self.name}: CUDA 초기화 실패 · {reason}")

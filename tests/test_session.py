@@ -2,6 +2,21 @@ from app.pipeline import TranscriptEvent
 from app.session import Transcript
 
 
+def test_finished_session_merges_adjacent_cards_and_preserves_raw_timeline(tmp_path):
+    transcript = Transcript()
+    transcript.update(TranscriptEvent("A", "첫 카드", 0, 1, True))
+    transcript.update(TranscriptEvent("A", "둘째 카드", 4, 5, True))
+    transcript.update(TranscriptEvent("B", "교대", 5, 6, True))
+    transcript.update(TranscriptEvent("A", "다시 발언", 6, 7, True))
+    transcript.save(tmp_path / "live.txt")
+    assert not transcript.has_unsaved
+    transcript.finish()
+    assert transcript.has_unsaved
+    assert len(transcript.final) == 4
+    assert transcript.text() == "A: 첫 카드 둘째 카드\nB: 교대\nA: 다시 발언\n"
+    assert transcript.merged[0].end == 5
+
+
 def test_export_sorts_final_transcripts_and_ignores_partial(tmp_path):
     transcript = Transcript()
     transcript.update(TranscriptEvent("A", "초안", 0, 2, False))

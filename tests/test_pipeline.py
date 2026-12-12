@@ -163,3 +163,25 @@ def test_capture_gap_preserves_sample_time_and_flushes_prior_speech():
     assert [(e.speaker, e.start, e.end) for e in final] == [
         ("A", 0, 2400), ("A", 34400, 36800),
     ]
+
+
+def test_long_speaker_rollover_keeps_every_sample_and_the_speaker_id():
+    session, recognizer, events = pipeline()
+    audio = constant(0.1, 100.3)
+    for offset in range(0, len(audio), RATE):
+        session.push(audio[offset:offset + RATE])
+    session.finish()
+    finals = [event for event in events if event.final]
+    assert len(finals) == 3
+    assert {event.speaker for event in finals} == {"A"}
+    assert [event.start for event in finals] == [0, *(event.end for event in finals[:-1])]
+    assert finals[-1].end == len(audio)
+    assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == len(audio)
+
+
+def test_existing_draft_survives_when_endpoint_result_is_truncated(monkeypatch):
+    session, recognizer, events = pipeline()
+    monkeypatch.setattr(recognizer, "get_result", lambda stream: "안녕" if stream.finished else "안녕하세요")
+    session.push(constant(0.1, 0.6))
+    session.finish()
+    assert events[-1].text == "안녕하세요"

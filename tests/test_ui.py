@@ -2,7 +2,6 @@ import time
 
 import pytest
 
-from app.audio import Device
 from app.models import RATE, Settings
 from app.pipeline import TranscriptEvent
 
@@ -35,25 +34,33 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
     selected = []
     loaded = object()
     monkeypatch.setattr(Settings, "check_files", lambda self: None)
-    monkeypatch.setattr(ui, "list_devices", lambda: [Device("mic", "Desk Mic", False)])
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_: str(export))
-    monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda *_, **__: None)
+    prompts = []
+    answers = iter((None, False))
+    monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda _title, text, **_: (prompts.append(text), next(answers))[1])
     monkeypatch.setattr(ui, "load_models", lambda *_: loaded)
 
-    def transcribe(settings, stop, emit, report, metrics, *, microphone, include_system, audio_level, models):
+    def transcribe(settings, stop, emit, report, metrics, *, use_default_microphone, include_system,
+                   pause, audio_level, speaker_activity, models):
         assert models is loaded
-        selected.append((microphone, include_system, settings.max_speakers))
+        selected.append((use_default_microphone, include_system, settings.max_speakers, pause))
         audio_level(0, 0.5)
-        emit(TranscriptEvent("A", "초안", 0, RATE, False))
-        assert stop.wait(2)
-        emit(TranscriptEvent("A", "저장할 문장", 0, 2 * RATE, True, possible_overlap=True))
+        speaker_activity(0, RATE, ("A",))
+        if len(selected) == 1:
+            emit(TranscriptEvent("A", "초안", 0, RATE, False))
+        else:
+            emit(TranscriptEvent("B", "다음 세션", 0, RATE, False))
+        assert stop.wait(5)
+        if len(selected) == 1:
+            emit(TranscriptEvent("A", "저장할", 0, RATE, True))
+            emit(TranscriptEvent("A", "문장", RATE, 2 * RATE, True))
 
     monkeypatch.setattr(ui, "run_session", transcribe)
     try:
         ui.configure_window(root, Settings({}))
         controls = {widget.cget("text"): widget for widget in widgets(root)
                     if isinstance(widget, ui.ttk.Button)}
-        input_mode, selector, speakers = [widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox)]
+        input_mode, speakers = [widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox)]
         caption = next(widget for widget in widgets(root) if isinstance(widget, ui.tk.Text))
         contents = lambda: caption.get("1.0", "end")
         root.update_idletasks()
@@ -63,8 +70,6 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert speakers.get() == "자동"
         speakers.current(3)
         input_mode.current(1)
-        controls["장치 새로 고침"].invoke()
-        assert selector.current() == 0
 
         assert controls["시작"].instate(["disabled"])
         controls["모델 로딩"].invoke()
@@ -73,7 +78,12 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         wait_until(root, lambda: "화자 A   발성 중\n초안" in contents())
         assert controls["전사 편집"].instate(["disabled"])
         assert speakers.instate(["disabled"])
-        assert selected == [("mic", False, 3)]
+        assert selected[0][:3] == (True, False, 3)
+        controls["일시 정지"].invoke()
+        assert controls["일시 정지"].cget("text") == "재개"
+        assert "일시 정지 중" in contents()
+        controls["일시 정지"].invoke()
+        assert [paused for _, paused in selected[0][3].changes] == [True, False]
         controls["화자 이름"].invoke()
         name_dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
         entry = next(w for w in widgets(name_dialog) if isinstance(w, ui.ttk.Entry)
@@ -82,6 +92,7 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         apply = next(w for w in widgets(name_dialog) if isinstance(w, ui.ttk.Button) and w.cget("text") == "적용")
         apply.invoke()
         assert "화자 A · 김민수   발성 중" in contents()
+        assert controls["시작"].cget("text") == "종료"
         controls["시작"].invoke()
         wait_until(root, lambda: "화자 A · 김민수   00:00 - 00:02\n저장할 문장" in contents())
         assert "발성 중" not in contents()
@@ -101,9 +112,16 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert "수정한 문장" in contents()
         controls["시작"].invoke()
         assert "수정한 문장" in contents()
-        assert selected == [("mic", False, 3)]
+        assert len(selected) == 1
+        assert "지워집니다" in prompts[-1]
         controls["TXT 저장"].invoke()
         assert export.read_text(encoding="utf-8") == "A: 수정한 문장\n"
+        controls["시작"].invoke()
+        wait_until(root, lambda: "다음 세션" in contents())
+        assert "수정한 문장" not in contents()
+        assert controls["모델 로딩"].instate(["disabled"])
+        controls["시작"].invoke()
+        wait_until(root, lambda: controls["시작"].cget("text") == "시작")
     finally:
         root.destroy()
 
@@ -125,15 +143,48 @@ def test_caption_format_handles_active_speech_without_text_and_long_sessions():
 
 def test_waveform_condenses_long_sessions_and_preserves_capture_gaps():
     pytest.importorskip("tkinter")
-    from app.ui import AudioPeaks
+    from app.ui_timeline import AudioPeaks, waveform_color
 
     peaks = AudioPeaks()
     peaks.update(0, 0.3)
+    peaks.activity(0, RATE // 10, ("A",))
     peaks.update(RATE // 10, 0.8)
+    peaks.activity(RATE // 10, RATE // 5, ("B",))
     peaks.update(3600 * RATE, 0.5)
     assert len(peaks.values) <= 1200
     assert peaks.values[:2] == [0.8, 0.0]
     assert peaks.values[-1] == 0.5
+    assert peaks.speakers[:2] == [3, 0]
+    assert waveform_color(3) not in (waveform_color(1), waveform_color(2))
+
+
+def test_panels_detach_reorder_and_reattach_without_losing_widgets():
+    tk = pytest.importorskip("tkinter")
+    from app.docking import DockPanels
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("This Tk unit test requires a display server such as Xvfb.")
+    try:
+        docks = DockPanels(root, tk.Menu(root))
+        captions = docks.add("실시간 전사", 150)
+        timeline = docks.add("화자별 발언 구간", 150)
+        root.update()
+        first, second = captions.master, timeline.master
+        assert docks.panes() == (str(first), str(second))
+        docks.move(second, -1)
+        assert docks.panes() == (str(second), str(first))
+        docks.toggle(second)
+        root.update()
+        assert docks.panes() == (str(first),)
+        assert timeline.winfo_toplevel() == second
+        docks.toggle(second)
+        root.update()
+        assert docks.panes() == (str(first), str(second))
+        assert timeline.winfo_toplevel() == root
+    finally:
+        root.destroy()
 
 
 def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(monkeypatch):
@@ -149,7 +200,6 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
     accepted = False
     downloaded = []
     load_attempts = []
-    monkeypatch.setattr(ui, "list_devices", lambda: [])
     monkeypatch.setattr(ui.messagebox, "askokcancel", lambda *_a, **_kw: accepted)
 
     def check_files(self):

@@ -36,7 +36,7 @@ RTX 3090이나 고성능 서버 GPU를 전제로 설계하지 않는다.
 
 가능한 한 sherpa-onnx 기반 모델과 경량 ONNX 모델을 활용한다.
 
-Zipformer는 CPU에서 실행한다. Pyannote와 CAM++는 시작 시 CPU와 CUDA의 추론 시간을 비교하고, CUDA가 빠르면 GPU를 사용한다. 초기화 실패나 추론 오류가 발생하면 해당 모델을 CPU로 전환한다.
+Zipformer는 CPU에서 실행한다. Pyannote와 CAM++는 호환 드라이버가 있으면 기본적으로 GPU를 사용한다. 초기화 실패나 추론 오류가 발생하면 해당 모델을 CPU로 전환한다.
 
 ## 3. Functional Requirements
 
@@ -271,7 +271,7 @@ Dropped Audio Frames: 0
 - Start
 - Stop
 - 실시간 화자별 텍스트 및 누적 시간 출력
-- 중지 후 전사 교정
+- 일시 정지 및 재개, 종료 후 연속된 동일 화자 카드 병합 및 전사 교정
 - TXT 저장
 - 모델 로딩 상태
 - CPU 및 GPU 사용량 확인
