@@ -16,6 +16,8 @@ class TranscriptEvent:
     start: int
     end: int
     final: bool
+    possible_overlap: bool = False
+    speaking: bool = True
 
 
 @dataclass
@@ -23,7 +25,8 @@ class Utterance:
     stream: object
     start: int
     end: int
-    partial: str = ""
+    possible_overlap: bool = False
+    last_update: tuple[str, bool, bool] | None = None
 
 
 class Transcription:
@@ -132,7 +135,8 @@ class Transcription:
                     continue
                 speakers = [assignment[int(track)] for track in tracks]
                 speaker = speakers[0]
-                if len(speakers) > 1:
+                possible_overlap = len(speakers) > 1
+                if possible_overlap:
                     self.overlap_samples += last - first
                     if self.last_speaker in speakers and self.last_speaker != UNKNOWN_SPEAKER:
                         speaker = self.last_speaker
@@ -143,7 +147,7 @@ class Transcription:
                         known = [i for i, name in enumerate(speakers) if name != UNKNOWN_SPEAKER]
                         speaker = speakers[max(known, key=evidence.__getitem__)] if known else UNKNOWN_SPEAKER
                 self.speaker_samples[speaker] += last - first
-                self.feed(speaker, start + first, audio[first:last])
+                self.feed(speaker, start + first, audio[first:last], possible_overlap)
                 self.last_speaker = speaker
         else:
             self.last_speaker = None
@@ -154,11 +158,14 @@ class Transcription:
                 self.finish_speaker(speaker)
             else:
                 text = self.recognizer.get_result(item.stream).strip()
-                if text != item.partial:
-                    item.partial = text
-                    self.emit(TranscriptEvent(speaker, text, item.start, item.end, False))
+                speaking = speaker == self.last_speaker
+                update = (text, speaking, item.possible_overlap)
+                if update != item.last_update:
+                    item.last_update = update
+                    self.emit(TranscriptEvent(speaker, text, item.start, item.end, final=False,
+                                              possible_overlap=item.possible_overlap, speaking=speaking))
 
-    def feed(self, speaker: str, start: int, audio: np.ndarray) -> None:
+    def feed(self, speaker: str, start: int, audio: np.ndarray, possible_overlap: bool) -> None:
         item = self.active.get(speaker)
         if item is not None and start - item.end >= self.endpoint:
             self.finish_speaker(speaker)
@@ -170,6 +177,7 @@ class Transcription:
             item.stream.accept_waveform(RATE, np.zeros(start - item.end, dtype=np.float32))
         item.stream.accept_waveform(RATE, np.ascontiguousarray(audio, dtype=np.float32))
         item.end = start + len(audio)
+        item.possible_overlap |= possible_overlap
 
     def finish_speaker(self, speaker: str) -> None:
         item = self.active.pop(speaker)
@@ -177,8 +185,8 @@ class Transcription:
         item.stream.input_finished()
         self.decode([item])
         text = self.recognizer.get_result(item.stream).strip()
-        if text or item.partial:
-            self.emit(TranscriptEvent(speaker, text, item.start, item.end, True))
+        self.emit(TranscriptEvent(speaker, text, item.start, item.end, final=True,
+                                  possible_overlap=item.possible_overlap, speaking=False))
 
     def decode(self, items: list[Utterance]) -> None:
         streams = [item.stream for item in items]

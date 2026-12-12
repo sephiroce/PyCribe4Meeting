@@ -3,6 +3,7 @@ import pytest
 
 from app.models import RATE, Settings
 from app.pipeline import Transcription, bridge_short_gaps
+from app.session import Transcript
 
 
 class Segmenter:
@@ -91,6 +92,22 @@ def test_single_speaker_partial_and_final_and_exact_sample_count():
         session.push(constant(0.1, 0.1))
 
 
+def test_speech_without_recognized_words_is_visible_only_while_pending(monkeypatch):
+    session, recognizer, events = pipeline()
+    monkeypatch.setattr(recognizer, "get_result", lambda stream: "")
+    transcript = Transcript()
+    session.push(constant(0.1, 0.85))
+    assert len(events) == 1
+    transcript.update(events[0])
+    assert transcript.partial["A"].speaking
+    assert transcript.partial["A"].text == ""
+
+    session.finish()
+    transcript.update(events[-1])
+    assert not transcript.partial
+    assert not transcript.final
+
+
 def test_backchannel_and_turn_boundary_count_each_voiced_sample_once():
     session, recognizer, events = pipeline()
     signal = np.concatenate([
@@ -103,7 +120,9 @@ def test_backchannel_and_turn_boundary_count_each_voiced_sample_once():
     assert session.overlap_samples == round(0.20 * RATE)
     assert session.speaker_samples == {"A": round(0.83 * RATE), "B": round(0.35 * RATE)}
     assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == round(1.18 * RATE)
-    assert {event.speaker for event in events if event.final} == {"A", "B"}
+    assert {event.speaker: event.possible_overlap for event in events if event.final} == {
+        "A": True, "B": False,
+    }
 
 
 def test_overlap_without_known_solo_stays_available_as_unconfirmed_speech():

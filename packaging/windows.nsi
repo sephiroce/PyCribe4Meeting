@@ -125,7 +125,7 @@ move_stage:
     IfErrors rollback
 
     SetOutPath "$INSTDIR"
-    CreateShortcut "$SMPROGRAMS\${START_LINK}" "$INSTDIR\python\pythonw.exe" '-I -X utf8 "$INSTDIR\scripts\launch.py" --ui'
+    CreateShortcut "$SMPROGRAMS\${START_LINK}" "$INSTDIR\python\pythonw.exe" "-I -X utf8 scripts\launch.py --ui"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_NAME}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"

@@ -40,13 +40,21 @@ CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패
 
 첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
 
-Korean Zipformer 파일은 Hugging Face의 공식 CDN으로 연결될 수 있습니다. 앱은 출처 화면에 표시된 정확한 HTTPS 호스트 범위와 고정된 SHA-256을 확인합니다. [Hugging Face 다운로드 문서](https://huggingface.co/docs/hub/en/models-downloading)
+Korean Zipformer는 Hugging Face에서, Pyannote와 CAM++는 GitHub에서 받습니다. 다운로드는 `huggingface.co`와 `github.com`의 HTTPS 주소에서 시작합니다. Hugging Face의 `us.aws.cdn.hf.co` 같은 공식 전송 호스트는 해당 서비스의 리디렉션에서만 허용합니다. 앱은 출처 화면에 표시된 호스트와 모델의 SHA-256을 확인합니다. [Hugging Face 다운로드 문서](https://huggingface.co/docs/hub/en/models-downloading)
 
 ## Windows에서 자막 띄우기
 
-1. **입력**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크를 쓰는 경우 장치도 선택합니다. 목록에 장치가 없으면 **장치 새로 고침**을 누릅니다.
-2. **시작**을 누르면 자막과 화자별 누적 발언 시간이 갱신됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
+1. 왼쪽 설정 패널의 **입력**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크를 쓰는 경우 장치도 선택합니다. 목록에 장치가 없으면 **장치 새로 고침**을 누릅니다.
+2. **시작**을 누르면 오른쪽 전사 창에 발화가 실시간으로 나타나고 왼쪽 패널의 화자별 누적 발언 시간이 갱신됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
 3. **중지** 후 **전사 편집**에서 문장을 수정하고 **적용**을 누른 뒤 **TXT 저장**을 선택합니다. TXT는 교정한 본문과 화자별 발언 시간 합계를 저장합니다. 시간 합계는 음성 분석 결과로 집계합니다.
+
+```text
+[화자A 00:00 - 00:04] 오늘 회의를 시작하겠습니다.
+[화자B 00:04 - 00:08] 첫 번째 안건은 무엇인가요? (겹침 가능)
+[화자C 발성중] 첫 번째 안건은
+```
+
+전사 창의 시간은 세션 시작부터 잰 시각입니다. `겹침 가능`은 발화 구간 감지 모델이 두 개 이상의 목소리 활동을 감지한 경우에 표시합니다.
 
 Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공유 모드 루프백으로 수집합니다. 기본 장치를 바꾸거나 앱을 서로 다른 장치로 보내도 같은 세션에서 처리하도록 구성했습니다. 보호된 재생이나 독점 모드 스트림의 캡처 범위는 Windows와 드라이버의 제약을 따릅니다. [Microsoft WASAPI 루프백 문서](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording)
 
@@ -75,7 +83,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
 ```
 
-- GUI 하단과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
+- 왼쪽 설정 패널과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
 - `--check-install`은 모델 없이 추론 런타임을 점검합니다. 기본 모델 파일의 무결성은 `scripts/download.py --check`에서 별도로 확인합니다.
 - `configs/default.json`의 `segmentation_device`와 `embedding_device`는 각각 `auto`, `cuda`, `cpu`를 지원합니다. `--config <경로>`로 설정 파일을 선택할 수 있으며 모델 상대 경로는 프로젝트 루트 기준입니다.
 - `--benchmark`는 처리 시간과 RTF, CPU 및 메모리 사용량, 캡처 유실 추정값, 모델별 실행 장치, 화자별 발언 시간을 JSON으로 저장합니다. Windows 드라이버가 앱별 VRAM을 제공하면 최대 관측치도 기록합니다.

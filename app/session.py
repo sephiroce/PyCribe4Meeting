@@ -32,10 +32,8 @@ class Transcript:
             self.partial.pop(event.speaker, None)
             if event.text:
                 self.final.append(event)
-        elif event.text:
-            self.partial[event.speaker] = event
         else:
-            self.partial.pop(event.speaker, None)
+            self.partial[event.speaker] = event
 
     def text(self) -> str:
         if self.edited_text is not None:

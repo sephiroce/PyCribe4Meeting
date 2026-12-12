@@ -58,15 +58,21 @@ CHECKSUMS = {
 }
 
 
+def allowed_host(url: str, hosts) -> str:
+    target = urlsplit(url)
+    host = target.hostname
+    if (target.scheme != "https" or host is None or host not in hosts
+            or target.port not in (None, 443) or target.username is not None):
+        raise ValueError(f"허용되지 않은 모델 다운로드 주소: {target.scheme}://{host or ''}")
+    return host
+
+
 class PublisherRedirects(HTTPRedirectHandler):
     def __init__(self, origin: str):
         self.hosts = {origin, *REDIRECT_HOSTS[origin]}
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urlsplit(newurl)
-        if (target.scheme != "https" or target.hostname not in self.hosts
-                or target.port not in (None, 443) or target.username is not None):
-            raise ValueError(f"허용되지 않은 모델 다운로드 주소: {target.scheme}://{target.netloc}")
+        allowed_host(newurl, self.hosts)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -75,9 +81,9 @@ def source_text() -> str:
         "\n".join([title, page, *(FILES[file] for file in files)])
         for title, page, files in SOURCES
     ]
-    hosts = sorted({host for origin, redirects in REDIRECT_HOSTS.items()
-                    for host in {origin, *redirects}})
-    return "\n\n".join([*sections, "허용된 HTTPS 호스트\n" + "\n".join(hosts)])
+    routes = ["\n".join([f"{origin}의 공식 다운로드 호스트", *sorted(redirects)])
+              for origin, redirects in REDIRECT_HOSTS.items()]
+    return "\n\n".join([*sections, *routes])
 
 
 def matches(file: Path, expected: str | None) -> bool:
@@ -95,7 +101,7 @@ def matches(file: Path, expected: str | None) -> bool:
 def download(url: str, target: Path, expected: str | None, report) -> None:
     if matches(target, expected):
         return
-    origin = urlsplit(url).hostname
+    origin = allowed_host(url, REDIRECT_HOSTS)
     opener = build_opener(PublisherRedirects(origin))
     target.parent.mkdir(parents=True, exist_ok=True)
     report(f"다운로드 중 · {target.name}")

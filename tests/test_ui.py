@@ -3,7 +3,7 @@ import time
 import pytest
 
 from app.audio import Device
-from app.models import Settings
+from app.models import RATE, Settings
 from app.pipeline import TranscriptEvent
 
 
@@ -40,9 +40,9 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
 
     def transcribe(settings, stop, emit, report, metrics, *, microphone, include_system):
         selected.append((microphone, include_system))
-        emit(TranscriptEvent("A", "초안", 0, 1, False))
+        emit(TranscriptEvent("A", "초안", 0, RATE, False))
         assert stop.wait(2)
-        emit(TranscriptEvent("A", "저장할 문장", 0, 2, True))
+        emit(TranscriptEvent("A", "저장할 문장", 0, 2 * RATE, True, possible_overlap=True))
 
     monkeypatch.setattr(ui, "run_session", transcribe)
     try:
@@ -52,16 +52,19 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         input_mode, selector = [widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox)]
         caption = next(widget for widget in widgets(root) if isinstance(widget, ui.tk.Text))
         contents = lambda: caption.get("1.0", "end")
+        root.update_idletasks()
+        assert caption.winfo_rootx() > input_mode.winfo_rootx() + input_mode.winfo_width()
         input_mode.current(1)
         controls["장치 새로 고침"].invoke()
         assert selector.current() == 0
 
         controls["시작"].invoke()
-        wait_until(root, lambda: "초안" in contents())
+        wait_until(root, lambda: "[화자A 발성중] 초안" in contents())
         assert controls["전사 편집"].instate(["disabled"])
         assert selected == [("mic", False)]
         controls["시작"].invoke()
-        wait_until(root, lambda: "저장할 문장" in contents())
+        wait_until(root, lambda: "[화자A 00:00 - 00:02] 저장할 문장 (겹침 가능)" in contents())
+        assert "발성중" not in contents()
         assert controls["시작"].cget("text") == "시작"
 
         controls["시작"].invoke()
@@ -80,6 +83,19 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert export.read_text(encoding="utf-8") == "A: 수정한 문장\n"
     finally:
         root.destroy()
+
+
+def test_caption_format_handles_active_speech_without_text_and_long_sessions():
+    pytest.importorskip("tkinter")
+    from app.ui import caption_line
+
+    assert caption_line(TranscriptEvent("C", "", 0, 1, False)) == "[화자C 발성중]"
+    assert caption_line(TranscriptEvent("미확정", "초안", 0, 1, False, speaking=False)) == (
+        "[화자 미확정 확정 중] 초안"
+    )
+    assert caption_line(TranscriptEvent("B", "긴 회의", 3601 * RATE, 3603 * RATE, True)) == (
+        "[화자B 01:00:01 - 01:00:03] 긴 회의"
+    )
 
 
 def test_model_review_requires_confirmation_before_downloading(monkeypatch):

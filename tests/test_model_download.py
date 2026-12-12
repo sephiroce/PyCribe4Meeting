@@ -41,7 +41,8 @@ def test_rejects_redirect_to_unapproved_host_or_protocol():
         request, None, 302, "", {}, "https://release-assets.githubusercontent.com/model.onnx",
     )
     assert allowed.full_url.startswith("https://release-assets.githubusercontent.com/")
-    for url in ("https://example.net/model.onnx", "http://release-assets.githubusercontent.com/m"):
+    for url in ("https://example.net/model.onnx", "http://release-assets.githubusercontent.com/m",
+                "https://us.aws.cdn.hf.co/model.onnx"):
         with pytest.raises(ValueError, match="허용되지 않은"):
             redirects.redirect_request(request, None, 302, "", {}, url)
 
@@ -55,6 +56,25 @@ def test_zipformer_accepts_official_hugging_face_cdn_only(cdn):
     for host in (f"{cdn}.example.net", "unlisted.cdn.hf.co"):
         with pytest.raises(ValueError):
             redirects.redirect_request(request, None, 302, "", {}, f"https://{host}/model.onnx")
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.net/model.onnx",
+    "https://huggingface.co.example.net/model.onnx",
+    "https://release-assets.githubusercontent.com/model.onnx",
+    "https://us.aws.cdn.hf.co/model.onnx",
+    "http://github.com/model.onnx",
+    "https://github.com:8443/model.onnx",
+    "https://user:secret@huggingface.co/model.onnx",
+])
+def test_rejects_unapproved_starting_url_before_opening_connection(monkeypatch, tmp_path, url):
+    def open_connection(*_):
+        pytest.fail("Unapproved URL reached the network")
+
+    monkeypatch.setattr(download, "build_opener", open_connection)
+    with pytest.raises(ValueError, match="허용되지 않은") as error:
+        download.download(url, tmp_path / "model.onnx", None, lambda _: None)
+    assert "secret" not in str(error.value)
 
 
 def test_bad_digest_leaves_existing_model_in_place(monkeypatch, tmp_path):

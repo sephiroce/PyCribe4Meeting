@@ -1,4 +1,4 @@
-"""A compact, always-on-top caption window for Windows."""
+"""Windows live transcription and session controls."""
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
@@ -7,7 +7,10 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
 from app.audio import list_devices
+from app.models import RATE
+from app.pipeline import TranscriptEvent
 from app.session import Transcript, format_duration, run_session
+from app.tracking import UNKNOWN_SPEAKER
 from scripts.download import MODEL_SIZE_SUMMARY, SOURCES, install_approved_models, source_text
 
 
@@ -60,39 +63,56 @@ def review_model_sources(root, approved) -> None:
     dialog.focus_set()
 
 
+def caption_time(sample: int) -> str:
+    minutes, seconds = divmod(sample // RATE, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
+
+
+def caption_line(event: TranscriptEvent) -> str:
+    speaker = "화자 미확정" if event.speaker == UNKNOWN_SPEAKER else f"화자{event.speaker}"
+    if event.final:
+        timing = f"{caption_time(event.start)} - {caption_time(event.end)}"
+    else:
+        timing = "발성중" if event.speaking else "확정 중"
+    text = f" {event.text}" if event.text else ""
+    overlap = " (겹침 가능)" if event.possible_overlap else ""
+    return f"[{speaker} {timing}]{text}{overlap}"
+
+
 def configure_window(root: tk.Tk, settings) -> None:
     root.title("회의록 속기")
-    root.geometry(f"940x270+{max(0, (root.winfo_screenwidth() - 940) // 2)}+32")
-    root.minsize(760, 200)
+    root.geometry(f"1000x540+{max(0, (root.winfo_screenwidth() - 1000) // 2)}+32")
+    root.minsize(720, 490)
     root.attributes("-topmost", True)
     root.configure(bg="#111827")
     ttk.Style(root).theme_use("clam")
 
-    toolbar = ttk.Frame(root, padding=(12, 8))
-    toolbar.pack(fill="x")
-    ttk.Label(toolbar, text="입력").pack(side="left", padx=(0, 6))
-    input_box = ttk.Combobox(toolbar, state="readonly", width=16,
+    panel = ttk.Frame(root, padding=12)
+    panel.pack(side="left", fill="y")
+    heading = ("Malgun Gothic", 11, "bold")
+    ttk.Label(panel, text="설정", font=heading).pack(anchor="w", pady=(0, 10))
+    ttk.Label(panel, text="입력").pack(anchor="w")
+    input_box = ttk.Combobox(panel, state="readonly", width=23,
                              values=("시스템 소리", "마이크", "시스템 소리 + 마이크"))
     input_box.current(0)
-    input_box.pack(side="left", padx=(0, 6))
-    mic_box = ttk.Combobox(toolbar, state="disabled", width=18)
-    mic_box.pack(side="left", padx=(0, 6))
+    input_box.pack(fill="x", pady=(2, 8))
+    ttk.Label(panel, text="마이크 장치").pack(anchor="w")
+    mic_box = ttk.Combobox(panel, state="disabled", width=23)
+    mic_box.pack(fill="x", pady=(2, 6))
     status = tk.StringVar(value="준비")
     usage = tk.StringVar()
     speaking = tk.StringVar()
 
-    panel = ttk.Frame(root, padding=(12, 8))
-    panel.pack(fill="x", side="bottom")
-    ttk.Label(panel, textvariable=status).pack(side="left")
-    ttk.Label(panel, textvariable=usage).pack(side="right")
-    ttk.Label(root, textvariable=speaking, wraplength=800, padding=(12, 4)).pack(fill="x", side="bottom")
-
-    captions = ttk.Frame(root)
-    captions.pack(expand=True, fill="both")
-    scroll = ttk.Scrollbar(captions)
+    captions = ttk.Frame(root, padding=12)
+    captions.pack(side="right", expand=True, fill="both")
+    ttk.Label(captions, text="실시간 전사", font=heading).pack(anchor="w", pady=(0, 10))
+    transcript_view = ttk.Frame(captions)
+    transcript_view.pack(expand=True, fill="both")
+    scroll = ttk.Scrollbar(transcript_view)
     scroll.pack(side="right", fill="y")
     view = tk.Text(
-        captions, wrap="word", height=5, bg="#111827", fg="#f8fafc",
+        transcript_view, wrap="word", width=1, height=5, bg="#111827", fg="#f8fafc", spacing3=5,
         font=("Malgun Gothic", 16), padx=16, pady=8, relief="flat", state="disabled",
         yscrollcommand=scroll.set,
     )
@@ -146,7 +166,7 @@ def configure_window(root: tk.Tk, settings) -> None:
             view.insert("end", transcript.edited_text)
         else:
             for event in sorted(final + partial, key=lambda event: event.start):
-                view.insert("end", f"{event.speaker}: {event.text}\n", "" if event.final else "partial")
+                view.insert("end", caption_line(event) + "\n", "" if event.final else "partial")
         view.configure(state="disabled")
         if at_bottom:
             view.see("end")
@@ -337,23 +357,25 @@ def configure_window(root: tk.Tk, settings) -> None:
         elif confirm_save():
             root.destroy()
 
-    refresh = ttk.Button(toolbar, text="장치 새로 고침", command=refresh_mics)
-    refresh.pack(side="left")
+    refresh = ttk.Button(panel, text="장치 새로 고침", command=refresh_mics)
+    refresh.pack(fill="x", pady=(0, 4))
     source_button = ttk.Button(
-        toolbar, text="모델 출처", command=lambda: review_model_sources(root, begin_download)
+        panel, text="모델 출처", command=lambda: review_model_sources(root, begin_download)
     )
-    source_button.pack(side="left", padx=6)
-    save_button = ttk.Button(toolbar, text="TXT 저장", command=save, state="disabled")
-    save_button.pack(side="right")
-    edit_button = ttk.Button(toolbar, text="전사 편집", command=edit_transcript, state="disabled")
-    edit_button.pack(side="right", padx=(0, 6))
-    start = ttk.Button(toolbar, text="시작", command=control)
-    start.pack(side="right", padx=(0, 8))
+    source_button.pack(fill="x", pady=(0, 12))
+    start = ttk.Button(panel, text="시작", command=control)
+    start.pack(fill="x", pady=(0, 4))
+    edit_button = ttk.Button(panel, text="전사 편집", command=edit_transcript, state="disabled")
+    edit_button.pack(fill="x", pady=(0, 4))
+    save_button = ttk.Button(panel, text="TXT 저장", command=save, state="disabled")
+    save_button.pack(fill="x")
     pinned = tk.BooleanVar(value=True)
     ttk.Checkbutton(
         panel, text="항상 위", variable=pinned,
         command=lambda: root.attributes("-topmost", pinned.get()),
-    ).pack(side="left", padx=(12, 0))
+    ).pack(anchor="w", pady=8)
+    for label in (status, usage, speaking):
+        ttk.Label(panel, textvariable=label, wraplength=210).pack(anchor="w", pady=(0, 4))
     refresh_mics()
     update_model_state()
     input_box.bind("<<ComboboxSelected>>", update_inputs)
