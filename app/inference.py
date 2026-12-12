@@ -1,5 +1,8 @@
 """ONNX Runtime device selection for the diarization models."""
+from importlib.metadata import PackageNotFoundError, distribution
+import os
 from statistics import median
+import sys
 from time import perf_counter
 
 CPU = "CPUExecutionProvider"
@@ -20,11 +23,27 @@ def prepare_cuda(report):
     available = CUDA in ort.get_available_providers()
     if available:
         try:
+            if sys.platform == "win32":
+                add_cudnn_search_paths()
             ort.preload_dlls(directory="")
         except OSError as exc:
             report(f"CUDA 런타임을 불러올 수 없어 CPU로 실행 · {exc}")
             return False
     return available
+
+
+def add_cudnn_search_paths() -> None:
+    try:
+        nvidia = distribution("nvidia-cudnn-cu12").locate_file("nvidia")
+    except PackageNotFoundError:
+        return
+    # cuDNN loads its engine DLLs by filename when a convolution first runs.
+    # Keep the wheel directories on this process's search path for lazy loads.
+    directories = (nvidia / name / "bin" for name in ("cudnn", "cuda_nvrtc", "nvjitlink"))
+    paths = os.environ.get("PATH", "").split(os.pathsep)
+    added = [str(path) for path in directories if path.is_dir() and str(path) not in paths]
+    if added:
+        os.environ["PATH"] = os.pathsep.join([*added, *paths])
 
 
 class OnnxModel:
@@ -44,6 +63,7 @@ class OnnxModel:
         options = ort.SessionOptions()
         options.intra_op_num_threads = self.threads
         options.inter_op_num_threads = 1
+        options.log_severity_level = 3
         providers = [(CUDA, CUDA_OPTIONS), CPU] if provider == CUDA else [CPU]
         session = ort.InferenceSession(str(self.path), options, providers=providers)
         if session.get_providers()[0] != provider:
@@ -61,7 +81,8 @@ class OnnxModel:
             gpu = self.create(CUDA)
             gpu_ms = self.measure(gpu, sample)
         except Exception as exc:
-            self.report(f"{self.name}: CUDA 초기화 실패 · {exc}")
+            reason = str(exc).split("\n", 1)[0][:240]
+            self.report(f"{self.name}: CUDA 초기화 실패 · {reason}")
             return
 
         if self.request == "auto":
@@ -90,7 +111,8 @@ class OnnxModel:
         except Exception as exc:
             if self.device != "cuda":
                 raise
-            self.report(f"{self.name}: CUDA 처리 실패 · CPU로 전환 ({exc})")
+            reason = str(exc).split("\n", 1)[0][:180]
+            self.report(f"{self.name}: CUDA 처리 실패 · CPU로 전환 ({reason})")
         self.session = self.create(CPU)
         self.device = "cpu"
         return self.session.run(None, inputs)

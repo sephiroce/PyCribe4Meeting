@@ -1,5 +1,9 @@
+import os
+from types import SimpleNamespace
+
 import numpy as np
 
+from app import inference
 from app.inference import CPU, CUDA, OnnxModel
 
 
@@ -9,8 +13,6 @@ class Session:
         self.fail = False
 
     def get_inputs(self):
-        from types import SimpleNamespace
-
         return [SimpleNamespace(name="audio")]
 
     def run(self, outputs, inputs):
@@ -47,3 +49,16 @@ def test_runtime_cuda_memory_error_switches_only_that_model_to_cpu(monkeypatch):
     assert engine.run(np.zeros(10)) == CPU
     assert engine.device == "cpu"
     assert any("CPU로 전환" in message for message in messages)
+
+
+def test_cudnn_engine_search_path_is_added_once(monkeypatch, tmp_path):
+    package_dir = tmp_path / "nvidia"
+    cudnn = package_dir / "cudnn" / "bin"
+    cudnn.mkdir(parents=True)
+    monkeypatch.setenv("PATH", "original")
+    monkeypatch.setattr(inference, "distribution", lambda name: SimpleNamespace(
+        locate_file=lambda relative: package_dir,
+    ))
+    inference.add_cudnn_search_paths()
+    inference.add_cudnn_search_paths()
+    assert os.environ["PATH"].split(os.pathsep) == [str(cudnn), "original"]
