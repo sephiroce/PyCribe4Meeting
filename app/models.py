@@ -42,9 +42,11 @@ class Settings:
 
     def check_files(self) -> None:
         for key in ("tokens", "encoder", "decoder", "joiner", "segmentation", "embedding", "separation"):
-            path = self.models[key]
+            path = self.models.get(key)
+            if path is None:
+                raise ValueError(f"모델 설정이 비어 있습니다: {key}")
             if not path.is_file() or not path.stat().st_size:
-                raise FileNotFoundError(f"모델을 찾을 수 없습니다: {path}. 다운로드 스크립트를 실행하세요.")
+                raise FileNotFoundError(f"모델을 찾을 수 없습니다: {path}. 자막 창의 ‘모델 출처’를 확인하세요.")
 
 
 class PyannoteSegmentation:

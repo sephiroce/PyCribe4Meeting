@@ -56,11 +56,14 @@ jobs:
 
           $target = Join-Path $env:LOCALAPPDATA "Programs\VerbatimTranscript"
           Set-Location $target
+          if (Test-Path (Join-Path $target "models")) {
+            throw "The installer prepared model files without user approval."
+          }
           & .\python\python.exe -X utf8 -m app --check-install
           if ($LASTEXITCODE -ne 0) {
             throw "Runtime check failed with code $LASTEXITCODE"
           }
-          & .\python\python.exe -c "import tkinter, torch; assert '+cpu' in torch.__version__; root = tkinter.Tk(); root.withdraw(); root.destroy()"
+          & .\python\python.exe -c "import tkinter, torch; from app.models import ROOT, Settings; from app.ui import configure_window; assert '+cpu' in torch.__version__; root = tkinter.Tk(); root.withdraw(); configure_window(root, Settings.load(ROOT / 'configs/default.json')); root.update(); root.destroy()"
           if ($LASTEXITCODE -ne 0) {
             throw "Tk window check failed with code $LASTEXITCODE"
           }

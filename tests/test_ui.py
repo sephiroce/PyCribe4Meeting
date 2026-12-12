@@ -33,6 +33,7 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
 
     export = tmp_path / "회의록.txt"
     selected = []
+    monkeypatch.setattr(Settings, "check_files", lambda self: None)
     monkeypatch.setattr(ui, "list_devices", lambda: [Device("mic", "Desk Mic", False)])
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_: str(export))
     monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda *_, **__: None)
@@ -67,5 +68,44 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert selected == ["mic"]
         controls["TXT 저장"].invoke()
         assert export.read_text(encoding="utf-8") == "A: 저장할 문장\n"
+    finally:
+        root.destroy()
+
+
+def test_model_review_requires_confirmation_before_downloading(monkeypatch):
+    pytest.importorskip("tkinter")
+    from app import ui
+
+    try:
+        root = ui.tk.Tk()
+    except ui.tk.TclError:
+        pytest.skip("This Tk unit test requires a display server such as Xvfb.")
+
+    accepted = False
+    downloaded = []
+    monkeypatch.setattr(ui, "list_devices", lambda: [])
+    monkeypatch.setattr(ui.messagebox, "askokcancel", lambda *_a, **_kw: accepted)
+
+    def check_files(self):
+        if not downloaded:
+            raise FileNotFoundError
+
+    monkeypatch.setattr(Settings, "check_files", check_files)
+    monkeypatch.setattr(ui, "install_approved_models", lambda report: downloaded.append(True))
+    try:
+        ui.configure_window(root, Settings({}))
+        controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
+        assert controls["시작"].instate(["disabled"])
+        assert not downloaded
+        controls["모델 출처"].invoke()
+        dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+        download = next(w for w in widgets(dialog)
+                        if isinstance(w, ui.ttk.Button) and w.cget("text") == "모델 다운로드")
+        download.invoke()
+        assert not downloaded
+        accepted = True
+        download.invoke()
+        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
+        assert downloaded == [True]
     finally:
         root.destroy()

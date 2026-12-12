@@ -1,17 +1,19 @@
-"""Download the published model files without installing inference packages."""
+"""Review and explicitly approve the published model downloads."""
+import argparse
 from hashlib import sha256
 from pathlib import Path
 import shutil
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1] / "models"
 RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
-ZIPFORMER = (
-    "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16"
-    "/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff"
-)
+ZIPFORMER_PAGE = "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16"
+ZIPFORMER = f"{ZIPFORMER_PAGE}/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff"
+SEGMENTATION_PATH = "pyannote/model.int8.onnx"
 FILES = {
     **{
         "zipformer/" + name: f"{ZIPFORMER}/{name}"
@@ -29,10 +31,29 @@ FILES = {
     "conv_tasnet_base_libri2mix.pt": (
         "https://download.pytorch.org/torchaudio/models/conv_tasnet_base_libri2mix.pt"
     ),
+    SEGMENTATION_PATH: (
+        f"{RELEASE}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+    ),
 }
-SEGMENTATION_URL = (
-    f"{RELEASE}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+SOURCES = (
+    ("sherpa-onnx Korean Zipformer", ZIPFORMER_PAGE,
+     tuple(file for file in FILES if file.startswith("zipformer/"))),
+    ("pyannote Segmentation 3.0 INT8",
+     "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models",
+     (SEGMENTATION_PATH,)),
+    ("CAM++",
+     "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models#assets",
+     ("campplus.onnx",)),
+    ("TorchAudio Conv-TasNet Libri2Mix",
+     "https://docs.pytorch.org/audio/2.8/generated/torchaudio.pipelines.CONVTASNET_BASE_LIBRI2MIX.html",
+     ("conv_tasnet_base_libri2mix.pt",)),
 )
+REDIRECT_HOSTS = {
+    "github.com": {"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
+    "huggingface.co": {"cas-bridge.xethub.hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.hf.co",
+                       "cdn-lfs-eu-1.hf.co"},
+    "download.pytorch.org": set(),
+}
 CHECKSUMS = {
     "zipformer/encoder-epoch-99-avg-1.int8.onnx": "8d0b1aa24fbedd4e3948564ab7facd151b8ce9b0c48fc987c541de2de3af5697",
     "zipformer/decoder-epoch-99-avg-1.onnx": "b29cfb4575141e50a30a22b2c4579934f3d4f45b83c9c8c08c3aef5a3fa7abfc",
@@ -42,6 +63,28 @@ CHECKSUMS = {
     "conv_tasnet_base_libri2mix.pt": "ddf97d8341f616c6d8d1a4b20dd51042760392c6543e9eaac276c9f96eba0f0e",
     "pyannote/model.int8.onnx": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
 }
+
+
+class PublisherRedirects(HTTPRedirectHandler):
+    def __init__(self, origin: str):
+        self.hosts = {origin, *REDIRECT_HOSTS[origin]}
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlsplit(newurl)
+        if (target.scheme != "https" or target.hostname not in self.hosts
+                or target.port not in (None, 443) or target.username is not None):
+            raise ValueError(f"허용되지 않은 모델 다운로드 주소: {target.scheme}://{target.netloc}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def source_text() -> str:
+    sections = [
+        "\n".join([title, page, *(FILES[file] for file in files)])
+        for title, page, files in SOURCES
+    ]
+    hosts = sorted({host for origin, redirects in REDIRECT_HOSTS.items()
+                    for host in {origin, *redirects}})
+    return "\n\n".join([*sections, "허용된 HTTPS 호스트\n" + "\n".join(hosts)])
 
 
 def matches(file: Path, expected: str | None) -> bool:
@@ -56,48 +99,86 @@ def matches(file: Path, expected: str | None) -> bool:
     return digest.hexdigest() == expected
 
 
-def download(url: str, target: Path, expected: str | None = None) -> None:
+def download(url: str, target: Path, expected: str | None, report) -> None:
     if matches(target, expected):
         return
+    origin = urlsplit(url).hostname
+    opener = build_opener(PublisherRedirects(origin))
     target.parent.mkdir(parents=True, exist_ok=True)
-    print(f"Downloading {target.name}", flush=True)
+    report(f"다운로드 중 · {target.name}")
     with TemporaryDirectory(dir=target.parent) as temporary:
         partial = Path(temporary) / target.name
-        with urlopen(url, timeout=90) as response, partial.open("wb") as output:
+        with opener.open(url, timeout=60) as response, partial.open("wb") as output:
             shutil.copyfileobj(response, output)
         if not matches(partial, expected):
-            raise ValueError(f"Invalid download: {target.name}")
+            raise ValueError(f"모델 SHA-256 불일치: {target.name}")
         partial.replace(target)
 
 
-def main() -> None:
-    ROOT.mkdir(parents=True, exist_ok=True)
-    for file, url in FILES.items():
-        download(url, ROOT / file, CHECKSUMS[file])
+def check_models(root: Path = ROOT) -> list[str]:
+    return [file for file, digest in CHECKSUMS.items() if not matches(root / file, digest)]
 
-    segmentation_path = "pyannote/model.int8.onnx"
-    segmentation = ROOT / segmentation_path
-    expected = CHECKSUMS[segmentation_path]
+
+def install_approved_models(report=print, *, root: Path = ROOT) -> None:
+    for file, url in FILES.items():
+        if file != SEGMENTATION_PATH:
+            download(url, root / file, CHECKSUMS[file], report)
+
+    segmentation = root / SEGMENTATION_PATH
+    expected = CHECKSUMS[SEGMENTATION_PATH]
     if matches(segmentation, expected):
-        print(f"Models are ready in {ROOT}")
         return
     segmentation.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=segmentation.parent) as temporary:
         archive = Path(temporary) / "segmentation.tar.bz2"
-        download(SEGMENTATION_URL, archive)
+        download(FILES[SEGMENTATION_PATH], archive, None, report)
         partial = Path(temporary) / segmentation.name
         with tarfile.open(archive) as bundle:
-            member = next(
-                item for item in bundle.getmembers()
-                if item.isfile() and Path(item.name).name == segmentation.name
-            )
+            entry = "sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx"
+            member = next((item for item in bundle if item.name.removeprefix("./") == entry), None)
+            if member is None or not member.isfile() or member.size != 1_540_506:
+                raise ValueError(f"배포 압축 파일에 올바른 {segmentation.name} 파일이 없습니다.")
             with bundle.extractfile(member) as model, partial.open("wb") as output:
                 shutil.copyfileobj(model, output)
         if not matches(partial, expected):
-            raise ValueError(f"Invalid model: {segmentation.name}")
+            raise ValueError(f"모델 SHA-256 불일치: {segmentation.name}")
         partial.replace(segmentation)
-    print(f"Models are ready in {ROOT}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="회의록 속기 모델 출처 확인")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--download", action="store_true", help="출처를 표시하고 OK 승인 후 다운로드")
+    mode.add_argument("--check", action="store_true", help="저장된 모델의 SHA-256만 확인")
+    args = parser.parse_args()
+    if args.check:
+        invalid = check_models()
+        if invalid:
+            print("모델 누락 또는 SHA-256 불일치\n" + "\n".join(invalid), file=sys.stderr)
+            return 1
+        print(f"모델 {len(CHECKSUMS)}개 SHA-256 확인 완료 · {ROOT}")
+        return 0
+
+    print(source_text(), flush=True)
+    if not args.download:
+        return 0
+    if not sys.stdin.isatty():
+        print("대화형 터미널에서만 다운로드를 승인할 수 있습니다.", file=sys.stderr)
+        return 1
+    try:
+        if input("\n위 출처에서 모델을 받으려면 OK를 입력하세요: ").strip() != "OK":
+            print("모델 다운로드를 취소했습니다.")
+            return 0
+        install_approved_models()
+    except (EOFError, KeyboardInterrupt):
+        print("\n모델 다운로드를 취소했습니다.")
+        return 1
+    except (OSError, ValueError, KeyError, tarfile.TarError) as exc:
+        print(f"모델 다운로드 오류: {exc}", file=sys.stderr)
+        return 1
+    print(f"모델 준비 완료 · {ROOT}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

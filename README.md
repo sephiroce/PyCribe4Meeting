@@ -6,8 +6,24 @@ Windows 11에서 브라우저, 통화 앱, 영상 등 PC에서 재생되는 한�
 
 1. **Windows 11 x64**에 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12.8을 지원하는 최신 NVIDIA 드라이버도 준비합니다. [PyTorch 설치 조합](https://pytorch.org/get-started/previous-versions/)
 2. [GitHub Actions의 Windows installer](https://github.com/sephiroce/verbatim_transcript/actions/workflows/windows-installer.yml) 실행에서 **Windows-x64-installer**를 다운로드하고 압축을 풉니다.
-3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. 설치 파일에는 Python과 자막 창 실행 환경이 포함됩니다. 설치 중 추론 패키지와 모델 약 182MiB를 다운로드합니다. NVIDIA 드라이버가 있으면 **NVIDIA GPU 가속**을 선택할 수 있습니다. 이 옵션을 끄면 CPU 패키지가 설치됩니다.
-4. 설치 후 시작 메뉴에서 **회의록 속기**를 실행합니다. Windows 설정의 **설치된 앱**에서 제거할 수 있습니다. 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다.
+3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. Python이 포함되어 있으며 설치 중에 추론에 필요한 Python 패키지를 받습니다. NVIDIA 드라이버가 있으면 **NVIDIA GPU 가속**을 선택할 수 있습니다. 이 옵션을 끄면 CPU 패키지가 설치됩니다.
+4. 설치 후 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**를 눌러 배포처와 다운로드 주소를 확인합니다. 승인하면 약 182MiB의 모델을 내려받고 SHA-256을 검증합니다.
+
+설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
+
+## 모델 다운로드 승인
+
+**모델 출처** 창에 각 모델의 배포 페이지, 실제 파일 주소, 리디렉션을 허용하는 HTTPS 호스트가 표시됩니다. **모델 다운로드**를 누르고 확인 창에서 **확인**을 선택해야 전송을 시작합니다. 초기 설치와 앱 실행 시에는 모델을 자동으로 받지 않습니다.
+
+명령줄을 쓸 때는 먼저 주소 목록을 확인합니다. 아래 명령은 설치 경로에서 실행하며, 소스 체크아웃에서는 `.\python\python.exe` 대신 `.\.venv\Scripts\python.exe`를 사용합니다.
+
+```powershell
+.\python\python.exe -X utf8 scripts\download.py
+.\python\python.exe -X utf8 scripts\download.py --download
+.\python\python.exe -X utf8 scripts\download.py --check
+```
+
+첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
 
 ## Windows에서 자막 띄우기
 
@@ -28,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 ```
 
-GPU 없이 설치하려면 `setup.ps1` 명령에 `-CpuOnly`를 붙입니다. 이 경우 음원 분리도 CPU에서 실행되며 지연이 늘어날 수 있습니다. 스크립트는 프로젝트 안에 `.venv\`와 `models\`를 생성합니다.
+GPU 없이 설치하려면 `setup.ps1` 명령에 `-CpuOnly`를 붙입니다. 이 경우 음원 분리도 CPU에서 실행되며 지연이 늘어날 수 있습니다. 스크립트는 프로젝트 안에 `.venv/`를 생성합니다. 모델을 승인하여 내려받으면 `models/`에 저장됩니다.
 
 ## 명령줄 실행 및 점검
 
@@ -43,7 +59,7 @@ GPU 없이 설치하려면 `setup.ps1` 명령에 `-CpuOnly`를 붙입니다. 이
 ```
 
 - CUDA 활성화 여부 확인은 `.\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"`로 합니다. CUDA 휠이 설치되어 있어도 드라이버에서 CUDA 장치를 사용할 수 없으면 기본 설정은 CPU를 고릅니다.
-- 모델 파일만 다시 받으려면 `.\.venv\Scripts\python.exe scripts\download.py`를 실행합니다. Linux에서는 `./scripts/download.sh`를 실행합니다. 두 명령은 같은 모델을 SHA-256으로 검증하고 프로젝트의 `models/`에 저장합니다.
+- `--check-install`은 모델 없이 추론 런타임을 점검합니다. 기본 모델 파일의 무결성은 `scripts/download.py --check`에서 별도로 확인합니다.
 - `configs/default.json`에서 모델 경로, CPU 스레드 수, 음원 분리 장치, 화자 유사도 기준, 처리 간격을 바꿀 수 있습니다. 별도 설정 파일은 `--config <경로>`로 선택합니다. 모델의 상대 경로는 프로젝트 루트를 기준으로 합니다.
 - `--benchmark`는 처리한 오디오 길이, 음원 분리한 구간 길이, 처리 시간, RTF, 최대 관측 프로세스 RSS, PyTorch가 기록한 최대 GPU 예약 메모리, 캡처 유실 추정값을 JSON에 저장합니다. WAV RTF는 처리량을 비교하는 지표입니다. Windows에서의 실제 자막 지연과 60분 안정성은 실시간 재생으로 확인해야 합니다.
 

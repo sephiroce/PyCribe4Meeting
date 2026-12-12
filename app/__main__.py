@@ -11,7 +11,7 @@ from app.models import ROOT, Settings
 from app.session import Transcript, run_session
 
 
-def check_install(settings: Settings) -> None:
+def check_install() -> None:
     import tkinter
 
     import onnxruntime
@@ -20,7 +20,6 @@ def check_install(settings: Settings) -> None:
     import torch
     from torchaudio.models import conv_tasnet_base
 
-    settings.check_files()
     tkinter.Tcl().eval("package require Tcl")
     if "CPUExecutionProvider" not in onnxruntime.get_available_providers():
         raise RuntimeError("ONNX Runtime CPU provider is unavailable.")
@@ -38,7 +37,7 @@ def main() -> int:
     mode.add_argument("--ui", action="store_true", help="자막 창 실행")
     mode.add_argument("--list-devices", action="store_true", help="시스템 오디오/마이크 장치 보기")
     mode.add_argument("--wav", type=Path, help="WAV 파일을 로컬에서 전사")
-    mode.add_argument("--check-install", action="store_true", help="설치 파일과 추론 라이브러리 점검")
+    mode.add_argument("--check-install", action="store_true", help="모델 없이 실행 환경과 추론 라이브러리 점검")
     parser.add_argument("--mic", metavar="ID", help="시스템 오디오와 함께 캡처할 마이크 ID")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/default.json")
     parser.add_argument("--output", type=Path, help="확정 전사를 UTF-8 TXT로 저장")
@@ -54,7 +53,7 @@ def main() -> int:
 
         settings = Settings.load(args.config)
         if args.check_install:
-            check_install(settings)
+            check_install()
             return 0
         if args.ui:
             from app.ui import launch
@@ -80,10 +79,14 @@ def main() -> int:
                 settings, stop, emit, lambda msg: print(msg, file=sys.stderr), lambda _: None,
                 wav=args.wav, microphone=args.mic,
             )
+        except Exception:
+            if args.output and transcript.final:
+                transcript.save(args.output)
+            raise
         finally:
             signal.signal(signal.SIGINT, previous)
-            if args.output:
-                transcript.save(args.output)
+        if args.output:
+            transcript.save(args.output)
         if args.benchmark:
             measurements = asdict(result)
             measurements["rtf"] = result.rtf

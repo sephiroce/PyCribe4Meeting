@@ -36,7 +36,7 @@ Var InstallMode
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
 
-Section "회의록 속기 및 로컬 음성 모델" MainFiles
+Section "회의록 속기 및 실행 환경" MainFiles
     SectionIn RO
 SectionEnd
 
@@ -74,11 +74,12 @@ Section "-Install"
     SetOutPath "$Stage\configs"
     File "${SOURCE_DIR}/configs/default.json"
     SetOutPath "$Stage\scripts"
+    File "${SOURCE_DIR}/scripts/__init__.py"
     File "${SOURCE_DIR}/scripts/download.py"
     File "${SOURCE_DIR}/scripts/install.py"
     IfErrors failed
 
-    StrCpy $Failure "패키지 또는 모델 설치에 실패했습니다. 인터넷 연결과 설치 상세 로그를 확인하세요."
+    StrCpy $Failure "실행 환경 설치에 실패했습니다. 인터넷 연결과 설치 상세 로그를 확인하세요."
     StrCpy $InstallMode "--cpu-only"
     SectionGetFlags ${GpuFiles} $0
     IntOp $0 $0 & ${SF_SELECTED}
@@ -102,6 +103,10 @@ Section "-Install"
     IfFileExists "$INSTDIR\${INSTALL_MARKER}" backup_current
     IfFileExists "$INSTDIR\*.*" failed move_stage
 backup_current:
+    IfFileExists "$INSTDIR\models\*.*" 0 +4
+    ClearErrors
+    CopyFiles /SILENT "$INSTDIR\models" "$Stage"
+    IfErrors failed
     RMDir /r "$Backup"
     ClearErrors
     Rename "$INSTDIR" "$Backup"
