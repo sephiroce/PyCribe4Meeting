@@ -17,7 +17,7 @@ ManifestDPIAware true
 !define APP_ICON "pycribe4meeting.ico"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VerbatimTranscript"
 !define INSTALL_MARKER "VerbatimTranscript.install"
-!define CPU_INSTALL_SIZE "450 MiB"
+!define CPU_INSTALL_SIZE "480 MiB"
 !define GPU_INSTALL_SIZE "3.2 GiB"
 !define MODEL_INSTALL_SIZE "163 MiB"
 !define SETUP_BG "101923"

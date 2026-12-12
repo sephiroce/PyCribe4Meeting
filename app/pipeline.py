@@ -56,6 +56,8 @@ def load_models(settings: Settings, report=lambda _: None) -> LoadedModels:
             report(f"CAM++: Sherpa CPU 추출기를 사용합니다 · {exc}")
     if embedding is None or embedding.device == "cpu":
         embedding = SherpaEmbedding(settings.models["embedding"], settings.threads)
+    if settings.adaptation_text.strip() and settings.lm_weight:
+        report("입력한 텍스트로 Zipformer 언어 모델을 만드는 중…")
     return LoadedModels(segmenter, embedding, load_recognizer(settings))
 
 

@@ -68,7 +68,7 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert caption.winfo_rootx() > input_mode.winfo_rootx() + input_mode.winfo_width()
         assert not int(root.attributes("-topmost"))
         assert controls["자료 첨부"].instate(["disabled"])
-        assert controls["예상 용어 입력"].instate(["disabled"])
+        assert controls["예상 용어 입력"].instate(["!disabled"])
         assert speakers.get() == "자동"
         speakers.current(3)
         input_mode.current(1)
@@ -141,6 +141,67 @@ def test_caption_format_handles_active_speech_without_text_and_long_sessions():
     assert caption_heading(TranscriptEvent("B", "긴 회의", 3601 * RATE, 3603 * RATE, True), transcript) == (
         "화자 B   01:00:01 - 01:00:03"
     )
+
+
+def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line(monkeypatch):
+    pytest.importorskip("tkinter")
+    from app import ui
+    from app.pipeline import LoadedModels
+
+    try:
+        root = ui.tk.Tk()
+    except ui.tk.TclError:
+        pytest.skip("This Tk unit test requires a display server such as Xvfb.")
+
+    corpus = '["회의 일정"]'
+    loaded = LoadedModels(object(), object(), object())
+    adapted = object()
+    changes = []
+    inputs = []
+    next_speaker = Event()
+
+    def reload_recognizer(settings):
+        changes.append(settings.adaptation_text)
+        return adapted
+
+    def run(settings, stop, emit, *_args, models, **_kwargs):
+        inputs.append(models)
+        emit(TranscriptEvent("B", "할 거야?", 0, RATE, True))
+        if next_speaker.wait(4):
+            emit(TranscriptEvent("A", "다음 안건", RATE, 2 * RATE, False))
+        stop.wait(4)
+
+    monkeypatch.setattr(Settings, "check_files", lambda self: None)
+    monkeypatch.setattr(ui, "load_models", lambda *_: loaded)
+    monkeypatch.setattr(ui, "load_recognizer", reload_recognizer)
+    monkeypatch.setattr(ui, "run_session", run)
+    try:
+        ui.configure_window(root, Settings({}))
+        controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
+        caption = next(w for w in widgets(root) if isinstance(w, ui.tk.Text))
+        controls["모델 로딩"].invoke()
+        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
+
+        controls["예상 용어 입력"].invoke()
+        dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+        next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text)).insert("1.0", corpus)
+        next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Button) and w.cget("text") == "적용").invoke()
+        assert controls["시작"].instate(["disabled"])
+        controls["모델 로딩"].invoke()
+        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
+        assert changes == [corpus]
+
+        controls["시작"].invoke()
+        wait_until(root, lambda: "할 거야?" in caption.get("1.0", "end"))
+        assert inputs == [LoadedModels(loaded.segmenter, loaded.embedding, adapted)]
+        next_speaker.set()
+        wait_until(root, lambda: "다음 안건" in caption.get("1.0", "end"))
+        assert "할 거야?\n\n화자 A" in caption.get("1.0", "end")
+        controls["시작"].invoke()
+        wait_until(root, lambda: controls["시작"].cget("text") == "시작")
+    finally:
+        next_speaker.set()
+        root.destroy()
 
 
 def test_waveform_condenses_long_sessions_and_preserves_capture_gaps():

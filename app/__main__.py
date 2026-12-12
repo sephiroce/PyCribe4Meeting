@@ -1,5 +1,5 @@
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import signal
@@ -15,6 +15,7 @@ from app.session import Transcript, run_session
 def check_install() -> None:
     import tkinter
 
+    import onnx
     import onnxruntime
     import kaldi_native_fbank
     import psutil
@@ -42,6 +43,7 @@ def main() -> int:
     parser.add_argument("--mic", metavar="ID", help="시스템 오디오와 함께 캡처할 마이크 ID")
     parser.add_argument("--mic-only", action="store_true", help="시스템 소리 없이 --mic 장치만 사용")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/default.json")
+    parser.add_argument("--lm-text", type=Path, help="Zipformer 언어 모델에 사용할 UTF-8 TXT 또는 JSON")
     parser.add_argument("--output", type=Path, help="확정 전사를 UTF-8 TXT로 저장")
     parser.add_argument("--benchmark", type=Path, help="실행 지표를 JSON으로 저장")
     args = parser.parse_args()
@@ -54,6 +56,8 @@ def main() -> int:
             return 0
 
         settings = Settings.load(args.config)
+        if args.lm_text:
+            settings = replace(settings, adaptation_text=args.lm_text.read_text(encoding="utf-8-sig"))
         if args.check_install:
             check_install()
             return 0

@@ -14,5 +14,6 @@
   "lookahead_seconds": 0.75,
   "endpoint_seconds": 0.65,
   "segmentation_device": "cuda",
-  "embedding_device": "cuda"
+  "embedding_device": "cuda",
+  "lm_weight": 0.15
 }

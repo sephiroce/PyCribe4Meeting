@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from itertools import combinations
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from app.inference import OnnxModel
@@ -22,6 +23,8 @@ class Settings:
     hop_seconds: float = 0.75
     lookahead_seconds: float = 0.75
     endpoint_seconds: float = 0.65
+    adaptation_text: str = ""
+    lm_weight: float = 0.15
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
@@ -35,6 +38,8 @@ class Settings:
             raise ValueError("화자 분석 장치는 auto, cuda 또는 cpu여야 합니다.")
         if not 1 <= settings.max_speakers <= 26 or settings.threads < 1:
             raise ValueError("max_speakers는 1~26, threads는 1 이상이어야 합니다.")
+        if not isinstance(settings.adaptation_text, str) or not 0 <= settings.lm_weight <= 1:
+            raise ValueError("adaptation_text는 문자열이고 lm_weight는 0~1이어야 합니다.")
         if (
             settings.hop_seconds <= 0
             or settings.lookahead_seconds <= 0
@@ -151,10 +156,23 @@ class CamEmbedding(OnnxModel):
 def load_recognizer(settings: Settings):
     import sherpa_onnx
 
-    return sherpa_onnx.OnlineRecognizer.from_transducer(
-        **{name: str(settings.models[name]) for name in ("tokens", "encoder", "decoder", "joiner")},
+    paths = {name: str(settings.models[name]) for name in ("tokens", "encoder", "decoder", "joiner")}
+    options = dict(
         num_threads=settings.threads,
         sample_rate=RATE,
-        decoding_method="greedy_search",
         provider="cpu",
     )
+    if not settings.adaptation_text.strip() or not settings.lm_weight:
+        return sherpa_onnx.OnlineRecognizer.from_transducer(**paths, **options, decoding_method="greedy_search")
+
+    from app.language_model import build_adapted_models
+
+    with TemporaryDirectory(prefix="pycribe-lm-") as temporary:
+        decoder, joiner = build_adapted_models(
+            settings.models["decoder"], settings.models["joiner"], settings.models["tokens"],
+            settings.adaptation_text, settings.lm_weight, Path(temporary),
+        )
+        paths.update(decoder=str(decoder), joiner=str(joiner))
+        return sherpa_onnx.OnlineRecognizer.from_transducer(
+            **paths, **options, decoding_method="modified_beam_search",
+        )

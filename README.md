@@ -25,7 +25,7 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 | 항목 | 다운로드 | 설치 후 디스크 사용량 |
 | --- | --- | --- |
 | Windows 설치 EXE | 약 48 MiB | — |
-| 앱 및 실행 환경 · CPU 옵션 | 추가 약 90 MiB | 약 450 MiB |
+| 앱 및 실행 환경 · CPU 옵션 | 추가 약 100 MiB | 약 480 MiB |
 | 앱 및 실행 환경 · NVIDIA GPU 옵션 | 추가 약 1.9 GiB | 약 3.2 GiB |
 | 별도 승인 모델 6개 | 약 168 MiB | 약 163 MiB |
 
@@ -58,7 +58,18 @@ Korean Zipformer는 Hugging Face에서, Pyannote와 CAM++는 GitHub에서 받습
 
 전사가 입력을 따라잡지 못하면 대기 오디오를 메모리에 보관하고, 밀리는 구간이 길어지면 임시 파일에 순서대로 기록합니다. 종료 시의 대기 시간은 남은 오디오 양에 따라 달라집니다.
 
-**회의 자료** 패널은 준비 중입니다.
+## 회의 용어로 전사 보정하기
+
+**회의 자료 → 예상 용어 입력**에 회의에서 나올 이름·용어·예문을 한 줄씩 붙여넣습니다. JSON 문자열 배열이나 문자열을 담은 객체도 사용할 수 있습니다.
+
+```json
+{
+  "terms": ["분기 실적", "데이터 플랫폼 팀"],
+  "sentences": ["다음 분기 예산을 확정하겠습니다.", "데이터 플랫폼 팀에서 결과를 공유합니다."]
+}
+```
+
+**적용 → 모델 로딩 → 시작** 순서로 실행합니다. 앱은 입력한 텍스트에서 Zipformer 토큰 단위의 2-gram을 로컬에서 만들고, 빔 검색으로 후보를 고르기 전에 언어 모델 로그 점수를 음성 인식 로그잇에 가중합합니다. 기본 가중치는 `0.15`이며, `configs/default.json`의 `lm_weight`에서 조정할 수 있습니다. 입력을 비우고 다시 로딩하면 기본 인식으로 돌아갑니다.
 
 Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공유 모드 루프백으로 수집합니다. 기본 장치를 바꾸거나 앱을 서로 다른 장치로 보내도 같은 세션에서 처리하도록 구성했습니다. 보호된 재생이나 독점 모드 스트림의 캡처 범위는 Windows와 드라이버의 제약을 따릅니다. [Microsoft WASAPI 루프백 문서](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording)
 
@@ -85,6 +96,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 .\.venv\Scripts\python.exe -I scripts\launch.py --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --mic '<마이크 ID>' --mic-only --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
+.\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --lm-text .\meeting-context.json --output .\sample.txt
 ```
 
 - 하단 발언 구간 패널과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
@@ -108,7 +120,7 @@ Zipformer는 CPU에서 실행합니다. Pyannote와 CAM++는 기본으로 CUDA�
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install numpy scipy pytest
+.venv/bin/python -m pip install numpy scipy onnx pytest
 .venv/bin/python -m pytest -q
 ```
 
@@ -122,9 +134,9 @@ Windows 실기에서는 입력 전환, 짧은 맞장구, 화자 전환 정확도
 
 ## 이후 작업
 
-1. 회의 시작 전 참고 자료 입력
-   - 안건, 발표 자료, 용어집을 앱에 첨부할 수 있게 합니다. 자료가 없으면 텍스트 입력창에 회의에서 자주 나올 인명, 제품명, 약어, 전문 용어 등을 직접 적을 수 있게 합니다.
-   - 첨부 자료와 입력 텍스트를 로컬에서 처리해 음성 인식에 회의별 용어 힌트로 제공하고, 향후 요약에는 안건과 배경 정보로 활용합니다.
+1. 회의 시작 전 참고 자료 첨부
+   - 안건, 발표 자료, 용어집을 앱에 첨부하고, 자료에서 추출한 용어를 음성 인식에 반영합니다.
+   - 첨부 자료와 입력한 텍스트를 향후 요약의 배경 정보로 활용합니다.
 2. 겹쳐 말한 화자의 음성 분리와 각 발화의 독립 전사
 3. 회의 목적과 용도에 맞는 회의록 작성 방법 및 출력 양식 정리
 4. 저장된 음성을 대상으로 정확도를 우선한 오프라인 속기와 회의록 작성
