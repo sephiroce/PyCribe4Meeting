@@ -8,7 +8,7 @@ import webbrowser
 
 from app.audio import list_devices
 from app.session import Transcript, format_duration, run_session
-from scripts.download import SOURCES, install_approved_models, source_text
+from scripts.download import MODEL_SIZE_SUMMARY, SOURCES, install_approved_models, source_text
 
 
 def launch(settings) -> None:
@@ -25,6 +25,7 @@ def review_model_sources(root, approved) -> None:
     body = ttk.Frame(dialog, padding=12)
     body.pack(expand=True, fill="both")
     ttk.Label(body, text="배포처와 다운로드 주소를 확인한 뒤 승인하세요.").pack(anchor="w")
+    ttk.Label(body, text=MODEL_SIZE_SUMMARY).pack(anchor="w", pady=(4, 0))
     links = ttk.Frame(body, padding=(0, 6))
     links.pack(fill="x")
     for title, url, _ in SOURCES:
@@ -44,7 +45,9 @@ def review_model_sources(root, approved) -> None:
 
     def approve():
         if messagebox.askokcancel(
-            "모델 다운로드", "확인한 배포처에서 기본 모델을 다운로드할까요?", parent=dialog,
+            "모델 다운로드",
+            f"확인한 배포처에서 기본 모델을 다운로드할까요?\n\n{MODEL_SIZE_SUMMARY}",
+            parent=dialog,
         ):
             dialog.destroy()
             approved()

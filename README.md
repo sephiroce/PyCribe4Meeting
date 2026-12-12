@@ -11,6 +11,21 @@ Windows 11에서 PC의 시스템 소리나 선택한 마이크의 한국어 음�
 
 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
 
+설치 EXE는 이 위치의 `python/`에 앱 전용 Python과 패키지를 설치합니다. 설치와 시작 메뉴 실행은 격리 모드로 동작하며, 기존 Python 설치, 사용자 패키지, pip 설정, 시스템 PATH와 분리됩니다.
+
+### 예상 용량
+
+설치 마법사 첫 화면과 구성 요소 선택 화면에서 앱 용량을 볼 수 있습니다.
+
+| 항목 | 다운로드 | 설치 후 디스크 사용량 |
+| --- | --- | --- |
+| Windows 설치 EXE | 약 47 MiB | — |
+| 앱 및 실행 환경 · CPU 옵션 | 추가 약 90 MiB | 약 450 MiB |
+| 앱 및 실행 환경 · NVIDIA GPU 옵션 | 추가 약 1.9 GiB | 약 3.2 GiB |
+| 별도 승인 모델 6개 | 약 168 MiB | 약 163 MiB |
+
+CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패키지 버전에 따라 실제 크기가 달라질 수 있으며, 설치 중에는 임시 공간이 추가로 필요합니다.
+
 ## 모델 다운로드 승인
 
 **모델 출처** 창에 각 모델의 배포 페이지, 실제 파일 주소, 리디렉션을 허용하는 HTTPS 호스트가 표시됩니다. **모델 다운로드**를 누르고 확인 창에서 **확인**을 선택해야 전송을 시작합니다. 초기 설치와 앱 실행 시에는 모델을 자동으로 받지 않습니다.
@@ -18,12 +33,14 @@ Windows 11에서 PC의 시스템 소리나 선택한 마이크의 한국어 음�
 명령줄을 쓸 때는 먼저 주소 목록을 확인합니다. 아래 명령은 설치 경로에서 실행하며, 소스 체크아웃에서는 `.\python\python.exe` 대신 `.\.venv\Scripts\python.exe`를 사용합니다.
 
 ```powershell
-.\python\python.exe -X utf8 scripts\download.py
-.\python\python.exe -X utf8 scripts\download.py --download
-.\python\python.exe -X utf8 scripts\download.py --check
+.\python\python.exe -I -X utf8 scripts\download.py
+.\python\python.exe -I -X utf8 scripts\download.py --download
+.\python\python.exe -I -X utf8 scripts\download.py --check
 ```
 
 첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
+
+Korean Zipformer 파일은 Hugging Face의 공식 CDN으로 연결될 수 있습니다. 앱은 출처 화면에 표시된 정확한 HTTPS 호스트 범위와 고정된 SHA-256을 확인합니다. [Hugging Face 다운로드 문서](https://huggingface.co/docs/hub/en/models-downloading)
 
 ## Windows에서 자막 띄우기
 
@@ -51,11 +68,11 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 아래 명령은 프로젝트 루트에서 실행합니다. 설치 앱에서 CLI를 쓰려면 설치 경로에서 `.\.venv\Scripts\python.exe` 대신 `.\python\python.exe`를 사용합니다. 실시간 CLI는 Ctrl+C로 중지합니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m app --check-install
-.\.venv\Scripts\python.exe -m app --list-devices
-.\.venv\Scripts\python.exe -m app --output .\meeting.txt
-.\.venv\Scripts\python.exe -m app --mic '<마이크 ID>' --mic-only --output .\meeting.txt
-.\.venv\Scripts\python.exe -m app --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
+.\.venv\Scripts\python.exe -I scripts\launch.py --check-install
+.\.venv\Scripts\python.exe -I scripts\launch.py --list-devices
+.\.venv\Scripts\python.exe -I scripts\launch.py --output .\meeting.txt
+.\.venv\Scripts\python.exe -I scripts\launch.py --mic '<마이크 ID>' --mic-only --output .\meeting.txt
+.\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
 ```
 
 - GUI 하단과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.

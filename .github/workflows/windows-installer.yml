@@ -50,6 +50,13 @@ jobs:
         shell: pwsh
         run: |
           $setup = Join-Path $PWD "installer\VerbatimTranscript-Setup-x64.exe"
+          $foreign = Join-Path $env:RUNNER_TEMP "unrelated-python"
+          $conflictingTarget = Join-Path $foreign "packages"
+          $env:PYTHONHOME = $foreign
+          $env:PYTHONPATH = $foreign
+          $env:PIP_TARGET = $conflictingTarget
+          $env:TCL_LIBRARY = $foreign
+          $env:TK_LIBRARY = $foreign
           $result = Start-Process -FilePath $setup -ArgumentList "/S", "/CPU" -Wait -PassThru
           if ($result.ExitCode -ne 0) {
             throw "Installer exited with code $($result.ExitCode)"
@@ -60,17 +67,27 @@ jobs:
           if (Test-Path (Join-Path $target "models")) {
             throw "The installer prepared model files without user approval."
           }
-          & .\python\python.exe -X utf8 -m app --check-install
+          if (Test-Path $conflictingTarget) {
+            throw "The installer used the inherited package destination."
+          }
+          & .\python\python.exe -I -X utf8 scripts\launch.py --check-install
           if ($LASTEXITCODE -ne 0) {
             throw "Runtime check failed with code $LASTEXITCODE"
           }
-          & .\python\python.exe -c "import tkinter, onnxruntime; from app.models import ROOT, Settings; from app.ui import configure_window; assert 'CUDAExecutionProvider' not in onnxruntime.get_available_providers(); root = tkinter.Tk(); root.withdraw(); configure_window(root, Settings.load(ROOT / 'configs/default.json')); root.update(); root.destroy()"
+          Remove-Item Env:TCL_LIBRARY, Env:TK_LIBRARY
+          & .\python\python.exe -I -c "import os, sys, tkinter, onnxruntime; sys.path.insert(0, os.getcwd()); from app.models import ROOT, Settings; from app.ui import configure_window; assert 'CUDAExecutionProvider' not in onnxruntime.get_available_providers(); root = tkinter.Tk(); root.withdraw(); configure_window(root, Settings.load(ROOT / 'configs/default.json')); root.update(); root.destroy()"
           if ($LASTEXITCODE -ne 0) {
             throw "Tk window check failed with code $LASTEXITCODE"
           }
           $programs = [Environment]::GetFolderPath("Programs")
-          if (-not (Test-Path (Join-Path $programs "회의록 속기.lnk"))) {
+          $shortcut = Join-Path $programs "회의록 속기.lnk"
+          if (-not (Test-Path $shortcut)) {
             throw "Start menu shortcut was not created."
+          }
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+          if ($link.Arguments -notlike '-I *scripts\launch.py" --ui' -or
+              $link.TargetPath -ne (Join-Path $target "python\pythonw.exe")) {
+            throw "Start menu shortcut does not use the isolated launcher."
           }
 
   release:

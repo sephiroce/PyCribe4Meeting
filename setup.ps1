@@ -12,9 +12,9 @@ Push-Location $PSScriptRoot
 try {
     $python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
     if (-not (Test-Path $python)) {
-        Invoke-Checked "py" @("-3.11", "-m", "venv", ".venv")
+        Invoke-Checked "py" @("-3.11", "-I", "-m", "venv", ".venv")
     }
-    $installArgs = @("-X", "utf8", "scripts/install.py")
+    $installArgs = @("-I", "-X", "utf8", "scripts/install.py")
     if ($CpuOnly) {
         $installArgs += "--cpu-only"
     }

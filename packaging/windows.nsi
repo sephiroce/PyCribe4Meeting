@@ -12,10 +12,14 @@ ManifestDPIAware true
 !define START_LINK "${PRODUCT_NAME}.lnk"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VerbatimTranscript"
 !define INSTALL_MARKER "VerbatimTranscript.install"
+!define CPU_INSTALL_SIZE "450 MiB"
+!define GPU_INSTALL_SIZE "3.2 GiB"
+!define MODEL_INSTALL_SIZE "163 MiB"
 
 Name "${PRODUCT_NAME}"
 OutFile "${OUTPUT_EXE}"
 InstallDir "$LOCALAPPDATA\Programs\VerbatimTranscript"
+SpaceTexts none
 ShowInstDetails show
 ShowUninstDetails show
 
@@ -28,7 +32,10 @@ Var InstallMode
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !define MUI_FINISHPAGE_RUN_TEXT "회의록 속기 실행"
+!define MUI_WELCOMEPAGE_TEXT "설치 전에 예상 용량을 확인하세요.$\r$\n$\r$\n설치 파일: 약 47 MiB$\r$\n앱 설치 후 (CPU): 약 ${CPU_INSTALL_SIZE}$\r$\n앱 설치 후 (GPU): 약 ${GPU_INSTALL_SIZE}$\r$\n$\r$\n모델은 별도이며 설치 후 약 ${MODEL_INSTALL_SIZE}를 사용합니다. 앱에서 출처를 확인하고 승인하면 다운로드합니다.$\r$\n$\r$\n설치 중에는 임시 저장 공간이 더 필요할 수 있습니다."
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_HEADER_SUBTEXT "예상 앱 설치 용량 · CPU ${CPU_INSTALL_SIZE} / GPU ${GPU_INSTALL_SIZE}"
+!define MUI_COMPONENTSPAGE_TEXT_TOP "GPU 가속을 선택하면 CUDA 실행 환경이 설치됩니다. 모델 용량은 별도입니다."
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -77,6 +84,7 @@ Section "-Install"
     File "${SOURCE_DIR}/scripts/__init__.py"
     File "${SOURCE_DIR}/scripts/download.py"
     File "${SOURCE_DIR}/scripts/install.py"
+    File "${SOURCE_DIR}/scripts/launch.py"
     IfErrors failed
 
     StrCpy $Failure "실행 환경 설치에 실패했습니다. 인터넷 연결과 설치 상세 로그를 확인하세요."
@@ -86,7 +94,7 @@ Section "-Install"
     StrCmp $0 0 +2
     StrCpy $InstallMode ""
     SetOutPath "$Stage"
-    nsExec::ExecToLog '"$Stage\python\python.exe" -X utf8 "$Stage\scripts\install.py" $InstallMode'
+    nsExec::ExecToLog '"$Stage\python\python.exe" -I -X utf8 "$Stage\scripts\install.py" $InstallMode'
     Pop $0
     StrCmp $0 0 0 failed
     ClearErrors
@@ -117,7 +125,7 @@ move_stage:
     IfErrors rollback
 
     SetOutPath "$INSTDIR"
-    CreateShortcut "$SMPROGRAMS\${START_LINK}" "$INSTDIR\python\pythonw.exe" '-X utf8 -m app --ui'
+    CreateShortcut "$SMPROGRAMS\${START_LINK}" "$INSTDIR\python\pythonw.exe" '-I -X utf8 "$INSTDIR\scripts\launch.py" --ui'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_NAME}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
@@ -171,7 +179,7 @@ FunctionEnd
 
 Function LaunchApp
     SetOutPath "$INSTDIR"
-    Exec '"$INSTDIR\python\pythonw.exe" -X utf8 -m app --ui'
+    Exec '"$INSTDIR\python\pythonw.exe" -I -X utf8 "$INSTDIR\scripts\launch.py" --ui'
 FunctionEnd
 
 Section "Uninstall"

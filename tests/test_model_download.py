@@ -20,6 +20,7 @@ def test_cli_lists_sources_before_approval(monkeypatch, capsys, args, interactiv
     def confirm(prompt):
         preview = capsys.readouterr().out
         assert all(url in preview for url in download.FILES.values())
+        assert download.MODEL_SIZE_SUMMARY in preview
         return answer
 
     monkeypatch.setattr(sys, "argv", ["download.py", *args])
@@ -43,6 +44,17 @@ def test_rejects_redirect_to_unapproved_host_or_protocol():
     for url in ("https://example.net/model.onnx", "http://release-assets.githubusercontent.com/m"):
         with pytest.raises(ValueError, match="허용되지 않은"):
             redirects.redirect_request(request, None, 302, "", {}, url)
+
+
+@pytest.mark.parametrize("cdn", ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co"])
+def test_zipformer_accepts_official_hugging_face_cdn_only(cdn):
+    redirects = download.PublisherRedirects("huggingface.co")
+    request = Request(next(iter(download.FILES.values())))
+    redirect = redirects.redirect_request(request, None, 302, "", {}, f"https://{cdn}/model.onnx")
+    assert redirect.host == cdn
+    for host in (f"{cdn}.example.net", "unlisted.cdn.hf.co"):
+        with pytest.raises(ValueError):
+            redirects.redirect_request(request, None, 302, "", {}, f"https://{host}/model.onnx")
 
 
 def test_bad_digest_leaves_existing_model_in_place(monkeypatch, tmp_path):

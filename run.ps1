@@ -7,9 +7,9 @@ if (-not (Test-Path $python)) {
 Push-Location $PSScriptRoot
 try {
     if ($args.Count -eq 0) {
-        & $python -X utf8 -m app --ui
+        & $python -I -X utf8 scripts/launch.py --ui
     } else {
-        & $python -X utf8 -m app @args
+        & $python -I -X utf8 scripts/launch.py @args
     }
     exit $LASTEXITCODE
 } finally {

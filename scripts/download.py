@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1] / "models"
+MODEL_SIZE_SUMMARY = "전체 모델 다운로드 약 168 MiB · 설치 후 약 163 MiB"
 RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 ZIPFORMER_PAGE = "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16"
 ZIPFORMER = f"{ZIPFORMER_PAGE}/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff"
@@ -45,7 +46,7 @@ SOURCES = (
 REDIRECT_HOSTS = {
     "github.com": {"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
     "huggingface.co": {"cas-bridge.xethub.hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.hf.co",
-                       "cdn-lfs-eu-1.hf.co"},
+                       "cdn-lfs-eu-1.hf.co", "us.aws.cdn.hf.co", "us.gcp.cdn.hf.co"},
 }
 CHECKSUMS = {
     "zipformer/encoder-epoch-99-avg-1.int8.onnx": "8d0b1aa24fbedd4e3948564ab7facd151b8ce9b0c48fc987c541de2de3af5697",
@@ -151,7 +152,7 @@ def main() -> int:
         print(f"모델 {len(CHECKSUMS)}개 SHA-256 확인 완료 · {ROOT}")
         return 0
 
-    print(source_text(), flush=True)
+    print(MODEL_SIZE_SUMMARY, source_text(), sep="\n\n", flush=True)
     if not args.download:
         return 0
     if not sys.stdin.isatty():
