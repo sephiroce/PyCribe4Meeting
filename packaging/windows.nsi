@@ -28,6 +28,12 @@ ManifestDPIAware true
 
 Name "${PRODUCT_NAME}"
 OutFile "${OUTPUT_EXE}"
+VIProductVersion "${PRODUCT_VERSION}.0"
+VIAddVersionKey /LANG=1042 "ProductName" "${PRODUCT_NAME}"
+VIAddVersionKey /LANG=1042 "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=1042 "FileVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=1042 "FileDescription" "${PRODUCT_NAME} 설치 프로그램"
+VIAddVersionKey /LANG=1042 "LegalCopyright" "Copyright (c) PyCribe4Meeting contributors"
 InstallDir "$LOCALAPPDATA\Programs\VerbatimTranscript"
 SpaceTexts none
 SetFont "Malgun Gothic" 9
@@ -168,6 +174,18 @@ Section "-Install"
     StrCpy $Backup "$INSTDIR.backup"
 
     SetOutPath "$TEMP"
+    StrCpy $Failure "이전 설치를 복구할 수 없습니다. 실행 중인 ${PRODUCT_NAME}을 닫고 다시 설치하세요."
+    IfFileExists "$Backup\${INSTALL_MARKER}" 0 prepare_stage
+    IfFileExists "$INSTDIR\${INSTALL_MARKER}" cleanup_backup
+    IfFileExists "$INSTDIR\*.*" failed
+    ClearErrors
+    Rename "$Backup" "$INSTDIR"
+    IfErrors failed
+    Goto prepare_stage
+cleanup_backup:
+    RMDir /r "$Backup"
+    IfFileExists "$Backup\*.*" failed
+prepare_stage:
     RMDir /r "$Stage"
     CreateDirectory "$Stage"
     InitPluginsDir
@@ -231,7 +249,7 @@ backup_current:
     ClearErrors
     CopyFiles /SILENT "$INSTDIR\models" "$Stage"
     IfErrors failed
-    RMDir /r "$Backup"
+    IfFileExists "$Backup\*.*" failed
     ClearErrors
     Rename "$INSTDIR" "$Backup"
     IfErrors failed
@@ -248,11 +266,13 @@ move_stage:
     Delete "$SMPROGRAMS\${LEGACY_START_LINK}"
 shortcut_done:
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_NAME}"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\img\${APP_ICON}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+    IfFileExists "$Backup\${INSTALL_MARKER}" 0 done
     RMDir /r "$Backup"
     Goto done
 

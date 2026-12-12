@@ -2,6 +2,7 @@
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import chain
 from math import gcd
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -106,6 +107,7 @@ class Endpoint:
     def __init__(self, device: Device, epoch: float, report):
         self.device = device
         self.epoch = epoch
+        self.opened_at = round((time.perf_counter() - epoch) * RATE)
         self.report = report
         self.done = Event()
         self.lock = Lock()
@@ -147,6 +149,11 @@ class Endpoint:
                                 with self.lock:
                                     self.dropped += delta
                         previous_end = start + len(samples)
+                        if start < self.opened_at:
+                            samples = samples[self.opened_at - start:]
+                            start = self.opened_at
+                        if not len(samples):
+                            continue
                         with self.lock:
                             self.blocks.append((start, samples))
         except Exception as exc:
@@ -213,6 +220,7 @@ class LiveAudio:
         next_scan = 0.0
         stop_at = None
         endpoints: dict[Device, Endpoint] = {}
+        retired: list[tuple[Device, Endpoint, int]] = []
         mixer = Mixer()
         try:
             while not cancelled.is_set():
@@ -230,9 +238,9 @@ class LiveAudio:
                     changed = next_scan == 0
                     for device in list(endpoints):
                         if device not in devices or not endpoints[device].thread.is_alive():
-                            retired = endpoints.pop(device)
-                            retired.done.set()
-                            self.dropped += retired.take_drops()
+                            endpoint = endpoints.pop(device)
+                            endpoint.done.set()
+                            retired.append((device, endpoint, round((now - epoch) * RATE)))
                             changed = True
                     new_devices = devices - endpoints.keys()
                     for device in new_devices:
@@ -259,18 +267,31 @@ class LiveAudio:
                     continue
                 render = np.zeros(block_end - cursor, dtype=np.float32)
                 mic = None
-                for device, endpoint in endpoints.items():
+                active = ((device, endpoint, block_end) for device, endpoint in endpoints.items())
+                for device, endpoint, cutoff in chain(retired, active):
+                    end = min(cutoff, block_end)
+                    if end <= cursor:
+                        continue
                     self.dropped += endpoint.take_drops()
-                    data = endpoint.read(cursor, block_end)
+                    data = endpoint.read(cursor, end)
                     if device.loopback:
-                        render += data
+                        render[:len(data)] += data
                     else:
-                        mic = data
+                        if mic is None:
+                            mic = np.zeros_like(render)
+                        mic[:len(data)] += data
+                for _, endpoint, cutoff in retired:
+                    if cutoff <= block_end:
+                        self.dropped += endpoint.take_drops()
+                retired = [entry for entry in retired if entry[2] > block_end]
                 cursor = block_end
                 yield mixer.mix(render, mic)
         finally:
             for endpoint in endpoints.values():
                 endpoint.done.set()
             for endpoint in endpoints.values():
+                endpoint.thread.join(timeout=0.6)
+                self.dropped += endpoint.take_drops()
+            for _, endpoint, _ in retired:
                 endpoint.thread.join(timeout=0.6)
                 self.dropped += endpoint.take_drops()

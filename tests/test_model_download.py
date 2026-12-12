@@ -142,3 +142,17 @@ def test_transfer_progress_tracks_received_bytes_without_replacing_unverified_fi
     total = len(content) if has_length else None
     assert received == [(0, total), (512 * 1024, total), (len(content), total)]
     assert model.read_bytes() == content
+
+
+def test_default_model_is_checked_before_loading(tmp_path, monkeypatch):
+    from app.models import Settings
+
+    monkeypatch.setattr(download, "ROOT", tmp_path)
+    relative = "zipformer/tokens.txt"
+    tokens = tmp_path / relative
+    tokens.parent.mkdir()
+    tokens.write_bytes(b"damaged download")
+    settings = Settings({"tokens": tokens})
+    settings.check_files(keys=("tokens",))
+    with pytest.raises(ValueError, match="SHA-256"):
+        settings.check_files(keys=("tokens",), verify_checksum=True)

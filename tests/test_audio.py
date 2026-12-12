@@ -101,6 +101,9 @@ def test_live_mixes_endpoints_refreshes_inventory_and_drains_on_stop(monkeypatch
     np.testing.assert_allclose(next(stream), 0.3)
     while elapsed < 1.1:
         block = next(stream)
+    np.testing.assert_allclose(block, 0.3)  # The removed endpoint still has audio in the jitter buffer.
+    while elapsed < 1.35:
+        block = next(stream)
     np.testing.assert_allclose(block, 0.2)
     assert messages == ["시스템 오디오 · 재생 장치 2개", "시스템 오디오 · 재생 장치 1개"]
     stop.stopped = True

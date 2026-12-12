@@ -1,6 +1,7 @@
 """Fixed waveform and scrollable speaker tracks for the session timeline."""
 from collections import defaultdict
 from functools import lru_cache
+from itertools import groupby
 
 from app import ui_theme as theme
 from app.models import RATE
@@ -24,8 +25,10 @@ class AudioPeaks:
         self.samples_per_peak = RATE // 10
         self.values: list[float] = []
         self.speakers: list[int] = []
+        self.end = 0
 
     def reserve(self, sample: int) -> None:
+        self.end = max(self.end, sample + 1)
         while sample // self.samples_per_peak >= 1200:
             levels = zip(self.values[::2], self.values[1::2] + [0.0])
             masks = zip(self.speakers[::2], self.speakers[1::2] + [0])
@@ -42,12 +45,22 @@ class AudioPeaks:
         self.values[index] = max(self.values[index], peak)
 
     def activity(self, start: int, end: int, speakers: tuple[str, ...]) -> None:
-        mask = sum(1 << (ord(speaker) - ord("A")) for speaker in set(speakers) if speaker != UNKNOWN_SPEAKER)
-        if not mask:
+        if end <= start:
             return
+        mask = sum(1 << (26 if speaker == UNKNOWN_SPEAKER else ord(speaker) - ord("A")) for speaker in set(speakers))
         self.reserve(end - 1)
         for index in range(start // self.samples_per_peak, (end - 1) // self.samples_per_peak + 1):
             self.speakers[index] |= mask
+
+    def speaker_intervals(self):
+        start = 0
+        for mask, buckets in groupby(self.speakers):
+            end = start + sum(1 for _ in buckets) * self.samples_per_peak
+            for index in range(mask.bit_length()):
+                if mask & (1 << index):
+                    speaker = UNKNOWN_SPEAKER if index == 26 else chr(ord("A") + index)
+                    yield speaker, start, min(end, self.end)
+            start = end
 
 
 @lru_cache(maxsize=256)
@@ -68,8 +81,7 @@ def draw_timeline(waveform, canvas, transcript, elapsed: int, peaks: AudioPeaks)
     width = min(waveform.winfo_width(), canvas.winfo_width())
     if width < 240:
         return
-    events = sorted([*transcript.final, *transcript.partial.values()], key=lambda event: event.start)
-    end = max(elapsed, max((event.end for event in events), default=0), 1)
+    end = max(elapsed, peaks.end, 1)
     left, right = 184, width - 22
     track_width = right - left
     for step in range(5):
@@ -85,10 +97,10 @@ def draw_timeline(waveform, canvas, transcript, elapsed: int, peaks: AudioPeaks)
             waveform.create_line(x, 38 - height, x, 38 + height, fill=waveform_color(peaks.speakers[index]))
 
     tracks = defaultdict(list)
-    for event in events:
-        start_x = left + int(track_width * event.start / end)
-        end_x = min(right, max(start_x + 2, left + round(track_width * event.end / end)))
-        segments = tracks[event.speaker]
+    for speaker, start, stop in peaks.speaker_intervals():
+        start_x = left + int(track_width * start / end)
+        end_x = min(right, max(start_x + 2, left + round(track_width * stop / end)))
+        segments = tracks[speaker]
         if segments and start_x <= segments[-1][1] + 1:
             segments[-1] = (segments[-1][0], max(segments[-1][1], end_x))
         else:

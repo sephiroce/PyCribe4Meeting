@@ -9,11 +9,16 @@ import numpy as np
 
 def corpus_lines(text: str) -> list[str]:
     text = text.strip().lstrip("\ufeff").lstrip()
+    plain_lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not text.startswith(("{", "[")):
-        return [line.strip() for line in text.splitlines() if line.strip()]
+        return plain_lines
     try:
         values = [json.loads(text)]
     except ValueError as exc:
+        # Plain notes can start with a bracketed heading such as [회의 안건].
+        heading = plain_lines[0]
+        if heading.startswith("[") and heading.endswith("]") and heading[1:-1].lstrip()[:1].isalpha():
+            return plain_lines
         raise ValueError(f"JSON 형식을 확인하세요 · {exc}") from exc
     lines = []
     while values:

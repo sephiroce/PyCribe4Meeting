@@ -8,10 +8,11 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
 from app import APP_NAME, ui_theme as theme
+from app.audio import default_microphone_id, list_devices
 from app.capture_buffer import CapturePause
 from app.docking import DockPanels
 from app.language_model import corpus_lines
-from app.models import RATE, load_recognizer
+from app.models import ASR_MODEL_KEYS, RATE, load_recognizer
 from app.pipeline import LoadedModels, TranscriptEvent, load_models
 from app.session import Transcript, run_session
 from app.tracking import UNKNOWN_SPEAKER
@@ -180,7 +181,13 @@ def review_model_sources(root, task_started, task_finished) -> None:
     download_button.pack(side="right", padx=6)
     check_button = ttk.Button(actions, text="모델 파일 확인", command=lambda: start_task(selected.get(), transfer=False))
     check_button.pack(side="left")
-    selected.trace_add("write", show_source)
+    source_trace = selected.trace_add("write", show_source)
+
+    def release_source_trace(event):
+        if event.widget == dialog:
+            selected.trace_remove("write", source_trace)
+
+    dialog.bind("<Destroy>", release_source_trace, add="+")
     show_source()
     dialog.protocol("WM_DELETE_WINDOW", close_dialog)
     dialog.grab_set()
@@ -266,14 +273,17 @@ def configure_window(root: tk.Tk, settings) -> None:
     actions = ttk.Frame(header, padding=(10, 2))
     actions.pack(fill="x")
 
-    panel = docks.add("입력 및 모델", 240, side="left")
+    panel = docks.add("입력 및 모델", 268, side="left")
     ttk.Label(panel, text="입력 소스").pack(anchor="w", padx=12, pady=(10, 4))
     input_box = ttk.Combobox(panel, state="readonly", width=17,
                             values=("시스템 소리", "마이크", "시스템 소리 + 마이크"))
     input_box.current(0)
     input_box.pack(fill="x", padx=12)
-    ttk.Label(panel, text="Windows 기본 마이크 사용", style="Muted.TLabel", wraplength=210).pack(
-        anchor="w", padx=12, pady=(3, 9))
+    device_status = tk.StringVar(value="Windows 기본 마이크 사용")
+    ttk.Label(panel, textvariable=device_status, style="Muted.TLabel", wraplength=210).pack(
+        anchor="w", padx=12, pady=(3, 4))
+    refresh_button = ttk.Button(panel, text="장치 새로 고침", command=lambda: refresh_devices())
+    refresh_button.pack(anchor="w", padx=12, pady=(0, 8))
     ttk.Label(panel, text="화자 수 · 최대 인원").pack(anchor="w", padx=12, pady=(0, 4))
     speaker_box = ttk.Combobox(panel, state="readonly", width=10,
                               values=("자동", *(f"{count}명" for count in range(1, 27))))
@@ -414,6 +424,24 @@ def configure_window(root: tk.Tk, settings) -> None:
                             style="Status.TLabel" if paused else "Recording.TLabel")
         render()
 
+    def refresh_devices():
+        refresh_button.configure(state="disabled")
+        device_status.set("오디오 장치를 확인하는 중…")
+
+        def work():
+            try:
+                devices = list_devices()
+                microphone = default_microphone_id()
+                count = sum(device.loopback for device in devices)
+                mic_status = "기본 마이크 사용 가능" if any(
+                    not device.loopback and device.id == microphone for device in devices) else "기본 마이크 없음"
+                message = f"재생 장치 {count}개 · {mic_status}"
+            except (OSError, RuntimeError) as exc:
+                message = f"장치 확인 오류 · {exc}"
+            events.put(("devices", message))
+
+        Thread(target=work, name="AudioDeviceList", daemon=True).start()
+
     def control():
         nonlocal running, transcript, elapsed, peaks, pause, paused
         if running:
@@ -515,6 +543,7 @@ def configure_window(root: tk.Tk, settings) -> None:
                     models = load_models(requested_settings, lambda msg: events.put(("status", msg)))
                 else:
                     events.put(("status", "Zipformer 언어 모델 설정을 적용하는 중…"))
+                    requested_settings.check_files(verify_checksum=True, keys=ASR_MODEL_KEYS)
                     models = replace(previous_models, recognizer=load_recognizer(requested_settings))
             except Exception as exc:
                 events.put(("loaded", (None, str(exc))))
@@ -663,6 +692,9 @@ def configure_window(root: tk.Tk, settings) -> None:
                 peaks.update(*item)
             elif kind == "activity":
                 peaks.activity(*item)
+            elif kind == "devices":
+                device_status.set(item)
+                refresh_button.configure(state="normal")
             elif kind == "metrics":
                 devices = " · ".join(f"{name} {device.upper()}" for name, device in item.devices.items())
                 gpu = ""

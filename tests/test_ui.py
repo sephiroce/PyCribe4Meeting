@@ -34,12 +34,16 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
     export = tmp_path / "회의록.txt"
     selected = []
     loaded = object()
-    monkeypatch.setattr(Settings, "check_files", lambda self: None)
+    monkeypatch.setattr(Settings, "check_files", lambda self, **_: None)
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_: str(export))
     prompts = []
     answers = iter((None, False))
     monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda _title, text, **_: (prompts.append(text), next(answers))[1])
     monkeypatch.setattr(ui, "load_models", lambda *_: loaded)
+    from app.audio import Device
+
+    monkeypatch.setattr(ui, "list_devices", lambda: [Device("out", "Speaker", True), Device("in", "Mic", False)])
+    monkeypatch.setattr(ui, "default_microphone_id", lambda: "in")
 
     def transcribe(settings, stop, emit, report, metrics, *, use_default_microphone, include_system,
                    pause, audio_level, speaker_activity, models):
@@ -69,6 +73,10 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert not int(root.attributes("-topmost"))
         assert controls["자료 첨부"].instate(["disabled"])
         assert controls["예상 용어 입력"].instate(["!disabled"])
+        device_label = next(widget for widget in widgets(root) if isinstance(widget, ui.ttk.Label)
+                            and widget.cget("text") == "Windows 기본 마이크 사용")
+        controls["장치 새로 고침"].invoke()
+        wait_until(root, lambda: device_label.cget("text") == "재생 장치 1개 · 기본 마이크 사용 가능")
         assert speakers.get() == "자동"
         speakers.current(3)
         input_mode.current(1)
@@ -171,7 +179,7 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
             emit(TranscriptEvent("A", "다음 안건", RATE, 2 * RATE, False))
         stop.wait(4)
 
-    monkeypatch.setattr(Settings, "check_files", lambda self: None)
+    monkeypatch.setattr(Settings, "check_files", lambda self, **_: None)
     monkeypatch.setattr(ui, "load_models", lambda *_: loaded)
     monkeypatch.setattr(ui, "load_recognizer", reload_recognizer)
     monkeypatch.setattr(ui, "run_session", run)
@@ -219,6 +227,18 @@ def test_waveform_condenses_long_sessions_and_preserves_capture_gaps():
     assert peaks.values[-1] == 0.5
     assert peaks.speakers[:2] == [3, 0]
     assert waveform_color(3) not in (waveform_color(1), waveform_color(2))
+
+
+def test_speaker_intervals_come_from_detected_audio_even_without_transcript():
+    from app.ui_timeline import AudioPeaks
+
+    peaks = AudioPeaks()
+    peaks.activity(0, RATE // 10, ("A",))
+    peaks.activity(RATE // 5, 3 * RATE // 10, ("A", "B"))
+    peaks.activity(3 * RATE // 10, 3 * RATE // 10 + 1, ("미확정",))
+    assert list(peaks.speaker_intervals()) == [
+        ("A", 0, 1600), ("A", 3200, 4800), ("B", 3200, 4800), ("미확정", 4800, 4801),
+    ]
 
 
 def test_panels_detach_reorder_and_reattach_without_losing_widgets():

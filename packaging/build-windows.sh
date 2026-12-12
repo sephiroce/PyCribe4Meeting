@@ -9,6 +9,13 @@ runtime_url='https://github.com/astral-sh/python-build-standalone/releases/downl
 runtime_sha='3e4a35e3c238e5090d36bf95c041d9052bc82d6e298cb912ba7f70f6c66cf81a'
 installer='PyCribe4Meeting-Setup-x64.exe'
 compiler="${MAKENSIS:-makensis}"
+version="$(cat "$root/VERSION")"
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid installer version.' >&2; exit 1; }
+if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
+    echo 'The release tag does not match VERSION.' >&2
+    exit 1
+fi
 
 command -v "$compiler" >/dev/null || {
     echo 'makensis is required. On Ubuntu install nsis.' >&2
@@ -29,6 +36,6 @@ if ! valid_runtime "$archive" 2>/dev/null; then
 fi
 
 "$compiler" -WX -INPUTCHARSET UTF8 "-DSOURCE_DIR=$root" "-DPYTHON_ARCHIVE=$archive" \
-    "-DOUTPUT_EXE=$dist/$installer" "$root/packaging/windows.nsi"
+    "-DOUTPUT_EXE=$dist/$installer" "-DPRODUCT_VERSION=$version" "$root/packaging/windows.nsi"
 (cd -- "$dist" && sha256sum "$installer" > "$installer.sha256")
 printf 'Installer: %s\n' "$dist/$installer"

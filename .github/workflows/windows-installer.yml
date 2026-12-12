@@ -13,6 +13,7 @@ on:
       - packaging/**
       - scripts/**
       - README.md
+      - VERSION
       - requirements.txt
 
 permissions:
@@ -68,8 +69,10 @@ jobs:
           $icon = Join-Path $target "img\pycribe4meeting.ico"
           $registration = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VerbatimTranscript"
           if ($registration.DisplayName -ne "PyCribe4Meeting" -or
+              $registration.DisplayVersion -notmatch '^\d+\.\d+\.\d+$' -or
+              $registration.DisplayVersion -ne (Get-Item $setup).VersionInfo.ProductVersion -or
               $registration.DisplayIcon -ne $icon -or -not (Test-Path -LiteralPath $icon)) {
-            throw "Windows installed-app registration is missing the PyCribe4Meeting name or icon."
+            throw "Windows installed-app registration is missing the expected name, version, or icon."
           }
           if (Test-Path (Join-Path $target "models")) {
             throw "The installer prepared model files without user approval."
@@ -104,7 +107,23 @@ jobs:
           } finally {
             if (-not $app.HasExited) {
               Stop-Process -Id $app.Id
+              $null = $app.WaitForExit(5000)
             }
+          }
+          Set-Location $env:RUNNER_TEMP
+          $backup = "$target.backup"
+          $models = Join-Path $target "models"
+          $null = New-Item -ItemType Directory -Path $models
+          $fixture = Join-Path $models "upgrade-fixture.txt"
+          Set-Content -LiteralPath $fixture -Value "existing model fixture"
+          Move-Item -LiteralPath $target -Destination $backup
+
+          $upgrade = Start-Process -FilePath $setup -ArgumentList "/S", "/CPU" -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0 -or (Test-Path $backup) -or -not (Test-Path $fixture)) {
+            throw "The installer did not recover the interrupted upgrade and preserve its models."
+          }
+          if ((Get-Content -LiteralPath $fixture) -ne "existing model fixture") {
+            throw "The installer changed the existing model fixture."
           }
 
   release:

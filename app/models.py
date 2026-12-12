@@ -10,6 +10,7 @@ from app.inference import OnnxModel
 
 RATE = 16_000
 ROOT = Path(__file__).resolve().parents[1]
+ASR_MODEL_KEYS = ("tokens", "encoder", "decoder", "joiner")
 
 
 @dataclass(frozen=True)
@@ -49,13 +50,20 @@ class Settings:
             raise ValueError("처리 구간, 발화 종료 시간 또는 화자 매칭 기준이 올바르지 않습니다.")
         return settings
 
-    def check_files(self) -> None:
-        for key in ("tokens", "encoder", "decoder", "joiner", "segmentation", "embedding"):
+    def check_files(self, *, verify_checksum: bool = False,
+                    keys: tuple[str, ...] = (*ASR_MODEL_KEYS, "segmentation", "embedding")) -> None:
+        from scripts.download import ROOT as MODEL_ROOT, CHECKSUMS, matches
+
+        for key in keys:
             path = self.models.get(key)
             if path is None:
                 raise ValueError(f"모델 설정이 비어 있습니다: {key}")
             if not path.is_file() or not path.stat().st_size:
                 raise FileNotFoundError(f"모델을 찾을 수 없습니다: {path}. 자막 창의 ‘모델 출처’를 확인하세요.")
+            if verify_checksum and path.is_relative_to(MODEL_ROOT):
+                expected = CHECKSUMS.get(path.relative_to(MODEL_ROOT).as_posix())
+                if expected and not matches(path, expected):
+                    raise ValueError(f"모델 SHA-256 불일치: {path}. ‘모델 출처’에서 확인하세요.")
 
 
 class PyannoteSegmentation(OnnxModel):
@@ -156,7 +164,7 @@ class CamEmbedding(OnnxModel):
 def load_recognizer(settings: Settings):
     import sherpa_onnx
 
-    paths = {name: str(settings.models[name]) for name in ("tokens", "encoder", "decoder", "joiner")}
+    paths = {name: str(settings.models[name]) for name in ASR_MODEL_KEYS}
     options = dict(
         num_threads=settings.threads,
         sample_rate=RATE,

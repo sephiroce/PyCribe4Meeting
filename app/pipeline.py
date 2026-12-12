@@ -39,7 +39,7 @@ class LoadedModels:
 
 
 def load_models(settings: Settings, report=lambda _: None) -> LoadedModels:
-    settings.check_files()
+    settings.check_files(verify_checksum=True)
     cuda_available = {settings.segmentation_device, settings.embedding_device} != {"cpu"} and prepare_cuda(report)
     segmenter = PyannoteSegmentation(
         settings.models["segmentation"], settings.threads, settings.segmentation_device,
@@ -178,6 +178,11 @@ class Transcription:
                                               possible_overlap=item.possible_overlap, speaking=speaking))
 
     def feed(self, speaker: str, start: int, audio: np.ndarray, possible_overlap: bool) -> None:
+        # Each slice has one primary speaker. Finalize an intervening turn even
+        # if the earlier speaker returns before the silence endpoint.
+        for other in list(self.active):
+            if other != speaker:
+                self.finish_speaker(other)
         item = self.active.get(speaker)
         if item is not None and start - item.end >= self.endpoint:
             self.finish_speaker(speaker)

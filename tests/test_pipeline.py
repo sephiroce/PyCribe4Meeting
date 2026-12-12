@@ -153,6 +153,22 @@ def test_speaker_reappears_after_window_and_tail_is_not_lost():
     assert session.position == round(9.2 * RATE)
 
 
+def test_quick_speaker_switch_keeps_all_turns_in_order():
+    session, recognizer, events = pipeline()
+    session.push(np.concatenate([
+        constant(0.1, 0.40), constant(0.2, 0.12), constant(0.1, 0.38),
+    ]))
+    session.finish()
+    transcript = Transcript()
+    for event in events:
+        transcript.update(event)
+    transcript.finish()
+    assert [(event.speaker, event.start, event.end) for event in transcript.merged] == [
+        ("A", 0, 6400), ("B", 6400, 8320), ("A", 8320, 14400),
+    ]
+    assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == 14400
+
+
 def test_capture_gap_preserves_sample_time_and_flushes_prior_speech():
     session, _, events = pipeline()
     session.push(constant(0.1, 0.15))

@@ -8,6 +8,7 @@ from app.language_model import bigram_scores, build_adapted_models, corpus_lines
 
 def test_corpus_lines_accepts_text_and_json():
     assert corpus_lines("회의 일정\n프로젝트 진행") == ["회의 일정", "프로젝트 진행"]
+    assert corpus_lines("[회의 안건]\n프로젝트 진행") == ["[회의 안건]", "프로젝트 진행"]
     assert corpus_lines('{"terms":["회의"],"examples":[{"text":"진행 상황"}]}') == ["회의", "진행 상황"]
     with pytest.raises(ValueError, match="JSON 형식"):
         corpus_lines('{"terms": ["회의"}')
