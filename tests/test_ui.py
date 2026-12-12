@@ -33,7 +33,9 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
 
     export = tmp_path / "회의록.txt"
     selected = []
+    recordings = []
     loaded = object()
+    monkeypatch.setattr(ui, "RECORDINGS_DIR", tmp_path / "녹음")
     monkeypatch.setattr(Settings, "check_files", lambda self, **_: None)
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_: str(export))
     prompts = []
@@ -46,8 +48,9 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
     monkeypatch.setattr(ui, "default_microphone_id", lambda: "in")
 
     def transcribe(settings, stop, emit, report, metrics, *, use_default_microphone, include_system,
-                   pause, audio_level, speaker_activity, models):
+                   pause, audio_level, speaker_activity, models, recording_path):
         assert models is loaded
+        recordings.append(recording_path)
         selected.append((use_default_microphone, include_system, settings.max_speakers, pause))
         audio_level(0, 0.5)
         speaker_activity(0, RATE, ("A",))
@@ -128,6 +131,8 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert export.read_text(encoding="utf-8") == "A: 수정한 문장\n"
         controls["시작"].invoke()
         wait_until(root, lambda: "다음 세션" in contents())
+        assert len(set(recordings)) == 2
+        assert all(path.parent == ui.RECORDINGS_DIR and path.suffix == ".wav" for path in recordings)
         assert "수정한 문장" not in contents()
         assert controls["모델 로딩"].instate(["disabled"])
         controls["시작"].invoke()

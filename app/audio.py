@@ -1,6 +1,6 @@
 """WASAPI capture and audio alignment for the live and WAV entry points."""
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from itertools import chain
 from math import gcd
@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 import sys
 import time
+import wave
 
 import numpy as np
 from scipy.io import wavfile
@@ -189,17 +190,28 @@ class LiveAudio:
         self.dropped = 0
         self.buffer = CaptureBuffer(BUFFER_BLOCKS)
 
-    def blocks(self, stop: Event, pause: CapturePause | None = None):
+    def blocks(self, stop: Event, pause: CapturePause | None = None, *, recording_path: Path | None = None):
         cancelled = Event()
-        epoch = time.perf_counter()
 
         def collect():
             cursor = 0
             try:
-                for audio in self.capture_blocks(stop, cancelled, epoch):
-                    for block in pause.keep(audio, cursor, epoch) if pause else (audio,):
-                        self.buffer.put(block)
-                    cursor += len(audio)
+                with ExitStack() as stack:
+                    recording = None
+                    if recording_path is not None:
+                        recording_path.parent.mkdir(parents=True, exist_ok=True)
+                        file = stack.enter_context(recording_path.open("xb"))
+                        recording = stack.enter_context(wave.open(file, "wb"))
+                        recording.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+                    epoch = time.perf_counter()
+                    captured = stack.enter_context(closing(self.capture_blocks(stop, cancelled, epoch)))
+                    for audio in captured:
+                        for block in pause.keep(audio, cursor, epoch) if pause else (audio,):
+                            if recording is not None and not isinstance(block, int):
+                                pcm = np.clip(np.rint(block * 32768), -32768, 32767).astype("<i2")
+                                recording.writeframes(pcm.tobytes())
+                            self.buffer.put(block)
+                        cursor += len(audio)
             except Exception as exc:
                 self.buffer.finish(exc)
             else:

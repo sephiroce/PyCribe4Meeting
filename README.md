@@ -51,14 +51,20 @@ Korean Zipformer는 Hugging Face에서, Pyannote와 CAM++는 GitHub에서 받습
 
 1. **입력 및 모델**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. **장치 새로 고침**으로 재생 장치와 Windows 기본 마이크 상태를 확인합니다. **화자 수**는 **자동** 또는 최대 인원을 선택합니다.
 2. **모델 로딩** 후 **시작**을 누릅니다. 로딩한 모델은 앱을 열어 둔 동안 다음 세션에도 재사용됩니다. 새 세션을 시작하기 전에 이전 전사가 지워진다는 안내와 TXT 저장 여부를 묻는 창이 표시됩니다.
-3. **일시 정지** 중의 소리는 전사에서 제외됩니다. **재개**하면 같은 세션에서 이어서 전사합니다. **화자 이름**에서 표시 이름을 바꾸면 카드, 구간, TXT에 반영됩니다.
+3. **일시 정지** 중의 소리는 전사와 녹음에서 제외됩니다. **재개**하면 같은 세션에서 이어서 처리합니다. **화자 이름**에서 표시 이름을 바꾸면 카드, 구간, TXT에 반영됩니다.
 4. **종료**하면 대기 오디오까지 처리하고 연속된 같은 화자의 전사 카드를 합칩니다. **전사 편집**에서 교정한 뒤 **TXT 저장**을 선택하면 본문과 화자별 발언 시간 합계가 저장됩니다.
 
 기본 작업 공간은 왼쪽에 **입력 및 모델**과 **회의 자료**, 오른쪽에 **세션**·**실시간 전사**·**화자별 발언 구간**을 배치합니다. 패널 제목을 끌어 같은 열에서 순서를 바꾸거나 반대쪽 열로 옮기고, 구분선을 끌어 패널 크기를 조절할 수 있습니다. 패널의 **⋯** 메뉴에서 별도 창으로 분리하거나 다시 붙일 수 있습니다. **작업 공간 → 기본 배치 복원**으로 처음 배치로 돌아갑니다. 파형은 화자마다 다른 색을 사용하고 발언 목록을 스크롤해도 위에 고정됩니다.
 
-전사가 입력을 따라잡지 못하면 대기 오디오를 메모리에 보관하고, 밀리는 구간이 길어지면 임시 파일에 순서대로 기록합니다. 종료 시의 대기 시간은 남은 오디오 양에 따라 달라집니다.
+전사 대기 오디오는 먼저 메모리에 최대 약 4초 분량을 보관합니다. 처리가 더 밀리면 임시 파일로 넘겨 캡처 순서대로 읽습니다. **종료**하면 대기분까지 전사합니다.
 
 Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공유 모드 루프백으로 수집합니다. 기본 장치를 바꾸거나 앱을 서로 다른 장치로 보내도 같은 세션에서 처리하도록 구성했습니다. 보호된 재생이나 독점 모드 스트림의 캡처 범위는 Windows와 드라이버의 제약을 따릅니다. [Microsoft WASAPI 루프백 문서](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording)
+
+## 세션 녹음
+
+**시작**을 누르면 선택한 입력의 소리를 `문서\PyCribe4Meeting\녹음`에 날짜와 시간이 들어간 WAV 파일로 저장합니다. **파일 → 녹음 폴더 열기**에서 확인할 수 있습니다. 두 입력을 선택하면 시스템 소리와 마이크가 같은 파일에 저장됩니다. 전사 대기 여부와 관계없이 캡처 쪽에서 순서대로 기록하므로 무음과 인식이 빠진 구간도 재생할 수 있습니다.
+
+녹음은 16 kHz, 16비트 PCM, 모노이며 1시간에 약 110 MiB를 사용합니다. 명령줄 실시간 전사에서 녹음하려면 `--record <새 WAV 경로>`를 지정합니다.
 
 ## 회의 용어로 전사 보정하기
 
@@ -94,6 +100,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 .\.venv\Scripts\python.exe -I scripts\launch.py --check-install
 .\.venv\Scripts\python.exe -I scripts\launch.py --list-devices
 .\.venv\Scripts\python.exe -I scripts\launch.py --output .\meeting.txt
+.\.venv\Scripts\python.exe -I scripts\launch.py --record .\meeting.wav --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --mic '<마이크 ID>' --mic-only --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --lm-text .\meeting-context.json --output .\sample.txt

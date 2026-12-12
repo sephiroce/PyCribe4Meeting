@@ -45,8 +45,14 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=ROOT / "configs/default.json")
     parser.add_argument("--lm-text", type=Path, help="Zipformer 언어 모델에 사용할 UTF-8 TXT 또는 JSON")
     parser.add_argument("--output", type=Path, help="확정 전사를 UTF-8 TXT로 저장")
+    parser.add_argument("--record", type=Path, metavar="WAV", help="실시간 입력을 새 WAV 파일로 녹음")
     parser.add_argument("--benchmark", type=Path, help="실행 지표를 JSON으로 저장")
     args = parser.parse_args()
+    if args.record and (args.wav or args.ui or args.check_install or args.list_devices):
+        parser.error("--record는 명령줄 실시간 전사에서 사용하세요.")
+    if args.record and any(path is not None and path.resolve() == args.record.resolve()
+                           for path in (args.output, args.benchmark)):
+        parser.error("녹음, 전사, 실행 지표는 각각 다른 파일 경로를 지정하세요.")
 
     try:
         if args.list_devices:
@@ -86,7 +92,7 @@ def main() -> int:
             result = run_session(
                 settings, stop, emit, lambda msg: print(msg, file=sys.stderr), lambda _: None,
                 wav=args.wav, microphone=args.mic,
-                include_system=not args.mic_only,
+                include_system=not args.mic_only, recording_path=args.record,
             )
         except Exception:
             if args.output and transcript.final:
@@ -97,6 +103,8 @@ def main() -> int:
         if args.output:
             transcript.speaker_seconds = result.speaker_seconds
             transcript.save(args.output)
+        if args.record:
+            print(f"녹음 저장 · {args.record.resolve()}")
         if args.benchmark:
             measurements = asdict(result)
             measurements["rtf"] = result.rtf

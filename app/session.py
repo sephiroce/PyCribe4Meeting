@@ -144,7 +144,7 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
                 *, wav: Path | None = None, microphone: str | None = None,
                 include_system: bool = True, use_default_microphone: bool = False,
                 pause: CapturePause | None = None, audio_level=None, speaker_activity=None,
-                models: LoadedModels | None = None) -> Metrics:
+                models: LoadedModels | None = None, recording_path: Path | None = None) -> Metrics:
     import psutil
 
     if models is None:
@@ -156,7 +156,7 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
     if wav is None:
         source = LiveAudio(microphone, report, include_system=include_system,
                            use_default_microphone=use_default_microphone)
-        blocks = source.blocks(stop, pause)
+        blocks = source.blocks(stop, pause, recording_path=recording_path)
     else:
         audio = load_wav(wav)
         report(f"WAV 전사 중 · {wav.name}")

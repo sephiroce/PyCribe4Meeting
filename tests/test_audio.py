@@ -1,10 +1,12 @@
 from threading import Event, Lock
 from collections import deque
+import wave
 
 import numpy as np
+import pytest
 from scipy.io import wavfile
 
-from app.audio import BLOCK, Endpoint, Mixer, load_wav
+from app.audio import BLOCK, Endpoint, LiveAudio, Mixer, load_wav
 from app.models import RATE
 
 
@@ -147,3 +149,45 @@ def test_pause_excludes_only_audio_between_recording_timestamps(monkeypatch):
     np.testing.assert_array_equal(before, samples[:RATE // 4])
     assert cut == 0
     np.testing.assert_array_equal(after, samples[RATE // 2:])
+
+
+def test_recording_saves_captured_audio_while_transcription_backlog_drains(tmp_path, monkeypatch):
+    from app.capture_buffer import CaptureBuffer, CapturePause
+
+    live = LiveAudio(None, lambda _message: None)
+    live.buffer = CaptureBuffer(1)
+    pause = CapturePause()
+    audio = np.array([-1, -0.5, 0, 0.5, 1, -1, 0.25, 0.5, 0.75, 1, 0, -0.25], np.float32)
+
+    def capture(_stop, _cancelled, epoch):
+        pause.changes.extend(((epoch + 3 / RATE, True), (epoch + 6 / RATE, False)))
+        for start in range(0, len(audio), 4):
+            yield audio[start:start + 4]
+
+    monkeypatch.setattr(live, "capture_blocks", capture)
+    path = tmp_path / "녹음" / "세션.wav"
+    stream = live.blocks(Event(), pause, recording_path=path)
+    try:
+        first = next(stream)
+        with live.buffer.condition:
+            assert live.buffer.condition.wait_for(lambda: live.buffer.finished, timeout=2)
+            assert live.buffer.frames == 6
+        with wave.open(str(path), "rb") as wav:
+            assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (1, 2, RATE, 9)
+            np.testing.assert_array_equal(np.frombuffer(wav.readframes(9), dtype="<i2"),
+                                          [-32768, -16384, 0, 8192, 16384, 24576, 32767, 0, -8192])
+        recorded = [first, *stream]
+        assert [block for block in recorded if isinstance(block, int)] == [0]
+        np.testing.assert_array_equal(np.concatenate([block for block in recorded if isinstance(block, np.ndarray)]),
+                                      np.r_[audio[:3], audio[6:]])
+    finally:
+        stream.close()
+
+
+def test_recording_refuses_to_replace_an_existing_file(tmp_path):
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(b"existing recording")
+    live = LiveAudio(None, lambda _message: None)
+    with pytest.raises(FileExistsError):
+        next(live.blocks(Event(), recording_path=path))
+    assert path.read_bytes() == b"existing recording"

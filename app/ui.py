@@ -1,5 +1,7 @@
 """Windows live transcription and session controls."""
 from dataclasses import replace
+from datetime import datetime
+import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
@@ -20,6 +22,8 @@ from app.ui_timeline import AudioPeaks, caption_time, draw_timeline, speaker_col
 from scripts.download import (
     MODELS, ROOT as MODEL_ROOT, TransferProgress, check_models, install_approved_models, source_text,
 )
+
+RECORDINGS_DIR = Path.home() / "Documents" / APP_NAME / "녹음"
 
 
 def launch(settings) -> None:
@@ -420,7 +424,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         paused = not paused
         pause.set(paused)
         pause_button.configure(text="재개" if paused else "일시 정지")
-        recording.configure(text="일시 정지" if paused else "● 실시간 속기 중",
+        recording.configure(text="일시 정지" if paused else "● 녹음·속기 중",
                             style="Status.TLabel" if paused else "Recording.TLabel")
         render()
 
@@ -459,6 +463,7 @@ def configure_window(root: tk.Tk, settings) -> None:
             return
         count = speaker_box.current()
         session_settings = replace(settings, max_speakers=count) if count > 0 else settings
+        recording_path = RECORDINGS_DIR / datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f.wav")
         transcript = Transcript()
         detected_speakers.clear()
         save_button.configure(state="disabled")
@@ -493,11 +498,11 @@ def configure_window(root: tk.Tk, settings) -> None:
                     include_system=mode != 1, use_default_microphone=mode != 0, pause=pause,
                     audio_level=lambda sample, peak: events.put(("level", (sample, peak))),
                     speaker_activity=lambda start, end, speakers: events.put(("activity", (start, end, speakers))),
-                    models=models,
+                    models=models, recording_path=recording_path,
                 )
-                events.put(("done", "세션 종료됨"))
+                events.put(("done", f"녹음 저장 · {recording_path.name}"))
             except Exception as exc:
-                events.put(("done", str(exc)))
+                events.put(("done", f"세션 오류 · {exc}"))
 
         Thread(target=work, name="Transcription", daemon=True).start()
 
@@ -590,6 +595,16 @@ def configure_window(root: tk.Tk, settings) -> None:
             messagebox.showerror("저장 오류", str(exc), parent=root)
             return False
         return True
+
+    def open_recordings():
+        try:
+            RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+            if hasattr(os, "startfile"):
+                os.startfile(RECORDINGS_DIR)
+            else:
+                webbrowser.open(RECORDINGS_DIR.as_uri())
+        except OSError as exc:
+            messagebox.showerror("녹음 폴더 열기 오류", str(exc), parent=root)
 
     def confirm_save(*, new_session=False):
         has_previous = bool(transcript.final or transcript.speaker_seconds)
@@ -709,7 +724,7 @@ def configure_window(root: tk.Tk, settings) -> None:
                 elapsed = round((item.audio_seconds + item.pending_seconds) * RATE)
                 clock.set(caption_time(elapsed, clock=True))
                 if running and not paused and not stop.is_set():
-                    recording.configure(text="● 실시간 속기 중", style="Recording.TLabel")
+                    recording.configure(text="● 녹음·속기 중", style="Recording.TLabel")
                 changed = True
             elif kind == "done":
                 status.set(item)
@@ -793,6 +808,7 @@ def configure_window(root: tk.Tk, settings) -> None:
     timeline.bind("<Configure>", redraw_timeline)
     timeline.bind("<MouseWheel>", lambda event: timeline.yview_scroll(-1 if event.delta > 0 else 1, "units"))
     file_menu.add_command(label="TXT 저장", command=save_button.invoke, accelerator="Ctrl+S")
+    file_menu.add_command(label="녹음 폴더 열기", command=open_recordings)
     file_menu.add_command(label="앱 닫기", command=close)
     root.bind("<Control-s>", lambda _: save_button.invoke())
     root.bind("<Destroy>", cancel_poll, add="+")
