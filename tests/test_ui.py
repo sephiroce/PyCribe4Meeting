@@ -38,8 +38,8 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_: str(export))
     monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda *_, **__: None)
 
-    def transcribe(settings, stop, emit, report, metrics, *, microphone):
-        selected.append(microphone)
+    def transcribe(settings, stop, emit, report, metrics, *, microphone, include_system):
+        selected.append((microphone, include_system))
         emit(TranscriptEvent("A", "초안", 0, 1, False))
         assert stop.wait(2)
         emit(TranscriptEvent("A", "저장할 문장", 0, 2, True))
@@ -49,25 +49,35 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         ui.configure_window(root, Settings({}))
         controls = {widget.cget("text"): widget for widget in widgets(root)
                     if isinstance(widget, ui.ttk.Button)}
-        selector = next(widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox))
+        input_mode, selector = [widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox)]
         caption = next(widget for widget in widgets(root) if isinstance(widget, ui.tk.Text))
         contents = lambda: caption.get("1.0", "end")
-        selector.current(1)
+        input_mode.current(1)
         controls["장치 새로 고침"].invoke()
-        assert selector.current() == 1
+        assert selector.current() == 0
 
         controls["시작"].invoke()
         wait_until(root, lambda: "초안" in contents())
-        assert selected == ["mic"]
+        assert controls["전사 편집"].instate(["disabled"])
+        assert selected == [("mic", False)]
         controls["시작"].invoke()
         wait_until(root, lambda: "저장할 문장" in contents())
         assert controls["시작"].cget("text") == "시작"
 
         controls["시작"].invoke()
         assert "저장할 문장" in contents()
-        assert selected == ["mic"]
+        assert selected == [("mic", False)]
+        controls["전사 편집"].invoke()
+        dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+        editor = next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text))
+        assert editor.get("1.0", "end-1c") == "A: 저장할 문장\n"
+        editor.delete("1.0", "end")
+        editor.insert("1.0", "A: 수정한 문장")
+        apply = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Button) and w.cget("text") == "적용")
+        apply.invoke()
+        assert "수정한 문장" in contents()
         controls["TXT 저장"].invoke()
-        assert export.read_text(encoding="utf-8") == "A: 저장할 문장\n"
+        assert export.read_text(encoding="utf-8") == "A: 수정한 문장\n"
     finally:
         root.destroy()
 

@@ -40,7 +40,7 @@ Section "회의록 속기 및 실행 환경" MainFiles
     SectionIn RO
 SectionEnd
 
-Section /o "NVIDIA GPU 가속 (CUDA 12.8)" GpuFiles
+Section /o "NVIDIA GPU 가속 (CUDA 12)" GpuFiles
 SectionEnd
 
 Section "-Install"

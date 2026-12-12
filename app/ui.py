@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
 from app.audio import list_devices
-from app.session import Transcript, run_session
+from app.session import Transcript, format_duration, run_session
 from scripts.download import SOURCES, install_approved_models, source_text
 
 
@@ -59,24 +59,30 @@ def review_model_sources(root, approved) -> None:
 
 def configure_window(root: tk.Tk, settings) -> None:
     root.title("회의록 속기")
-    root.geometry(f"860x245+{max(0, (root.winfo_screenwidth() - 860) // 2)}+32")
-    root.minsize(470, 180)
+    root.geometry(f"940x270+{max(0, (root.winfo_screenwidth() - 940) // 2)}+32")
+    root.minsize(760, 200)
     root.attributes("-topmost", True)
     root.configure(bg="#111827")
     ttk.Style(root).theme_use("clam")
 
     toolbar = ttk.Frame(root, padding=(12, 8))
     toolbar.pack(fill="x")
-    ttk.Label(toolbar, text="마이크").pack(side="left", padx=(0, 6))
-    mic_box = ttk.Combobox(toolbar, state="readonly", width=25)
+    ttk.Label(toolbar, text="입력").pack(side="left", padx=(0, 6))
+    input_box = ttk.Combobox(toolbar, state="readonly", width=16,
+                             values=("시스템 소리", "마이크", "시스템 소리 + 마이크"))
+    input_box.current(0)
+    input_box.pack(side="left", padx=(0, 6))
+    mic_box = ttk.Combobox(toolbar, state="disabled", width=18)
     mic_box.pack(side="left", padx=(0, 6))
     status = tk.StringVar(value="준비")
     usage = tk.StringVar()
+    speaking = tk.StringVar()
 
     panel = ttk.Frame(root, padding=(12, 8))
     panel.pack(fill="x", side="bottom")
     ttk.Label(panel, textvariable=status).pack(side="left")
     ttk.Label(panel, textvariable=usage).pack(side="right")
+    ttk.Label(root, textvariable=speaking, wraplength=800, padding=(12, 4)).pack(fill="x", side="bottom")
 
     captions = ttk.Frame(root)
     captions.pack(expand=True, fill="both")
@@ -103,22 +109,29 @@ def configure_window(root: tk.Tk, settings) -> None:
     def refresh_mics():
         nonlocal microphones
         selected = mic_box.current()
-        previous = microphones[selected - 1].id if selected > 0 else None
+        previous = microphones[selected].id if 0 <= selected < len(microphones) else None
         try:
             microphones = [d for d in list_devices() if not d.loopback]
-            mic_box["values"] = ["마이크 끔", *(d.name for d in microphones)]
+            mic_box["values"] = [d.name for d in microphones]
         except Exception as exc:
             microphones = []
-            mic_box["values"] = ["마이크 끔"]
+            mic_box["values"] = []
             status.set(str(exc))
-        restored = next((i for i, d in enumerate(microphones, 1) if d.id == previous), 0)
-        mic_box.current(restored)
+        if microphones:
+            restored = next((i for i, d in enumerate(microphones) if d.id == previous), 0)
+            mic_box.current(restored)
+        else:
+            mic_box.set("")
+        update_inputs()
+
+    def update_inputs(_event=None):
+        mic_box.configure(state="readonly" if input_box.current() != 0 and microphones else "disabled")
 
     def render():
         nonlocal last_render
         final = sorted(transcript.final[-120:], key=lambda event: event.start)
         partial = sorted(transcript.partial.values(), key=lambda event: event.start)
-        current = (final, partial)
+        current = (final, partial, transcript.edited_text)
         if current == last_render:
             return
         last_render = current
@@ -126,8 +139,11 @@ def configure_window(root: tk.Tk, settings) -> None:
         old_scroll = view.yview()[0]
         view.configure(state="normal")
         view.delete("1.0", "end")
-        for event in sorted(final + partial, key=lambda event: event.start):
-            view.insert("end", f"{event.speaker}: {event.text}\n", "" if event.final else "partial")
+        if transcript.edited_text is not None:
+            view.insert("end", transcript.edited_text)
+        else:
+            for event in sorted(final + partial, key=lambda event: event.start):
+                view.insert("end", f"{event.speaker}: {event.text}\n", "" if event.final else "partial")
         view.configure(state="disabled")
         if at_bottom:
             view.see("end")
@@ -141,18 +157,25 @@ def configure_window(root: tk.Tk, settings) -> None:
             start.configure(state="disabled")
             status.set("마지막 발화 처리 중…")
             return
+        mode = input_box.current()
+        selected = mic_box.current()
+        if mode != 0 and not 0 <= selected < len(microphones):
+            status.set("마이크를 연결하고 장치를 새로 고침하세요")
+            return
         if not confirm_save():
             return
         transcript = Transcript()
         render()
         save_button.configure(state="disabled")
+        edit_button.configure(state="disabled")
         usage.set("")
+        speaking.set("")
         stop.clear()
         running = True
-        selected = mic_box.current()
-        microphone = microphones[selected - 1].id if selected > 0 else None
+        microphone = microphones[selected].id if mode != 0 else None
         status.set("모델 불러오는 중…")
         start.configure(text="중지")
+        input_box.configure(state="disabled")
         mic_box.configure(state="disabled")
         refresh.configure(state="disabled")
         source_button.configure(state="disabled")
@@ -163,6 +186,7 @@ def configure_window(root: tk.Tk, settings) -> None:
                     settings, stop, lambda event: events.put(("text", event)),
                     lambda msg: events.put(("status", msg)),
                     lambda data: events.put(("metrics", data)), microphone=microphone,
+                    include_system=mode != 1,
                 )
                 events.put(("done", "중지됨"))
             except Exception as exc:
@@ -197,7 +221,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         Thread(target=work, name="ModelDownload", daemon=True).start()
 
     def save():
-        if not transcript.final:
+        if not (transcript.final or transcript.speaker_seconds):
             return False
         documents = Path.home() / "Documents"
         path = filedialog.asksaveasfilename(
@@ -220,6 +244,35 @@ def configure_window(root: tk.Tk, settings) -> None:
         answer = messagebox.askyesnocancel("전사 저장", "현재 전사를 TXT 파일로 저장할까요?", parent=root)
         return answer is False or (answer is True and save())
 
+    def edit_transcript():
+        dialog = tk.Toplevel(root)
+        dialog.title("전사 편집")
+        dialog.transient(root)
+        dialog.geometry("760x475")
+        frame = ttk.Frame(dialog, padding=12)
+        frame.pack(expand=True, fill="both")
+        scroll = ttk.Scrollbar(frame)
+        scroll.pack(side="right", fill="y")
+        editor = tk.Text(frame, undo=True, wrap="word", font=("Malgun Gothic", 12),
+                         yscrollcommand=scroll.set)
+        editor.pack(expand=True, fill="both")
+        scroll.configure(command=editor.yview)
+        editor.insert("1.0", transcript.text())
+        editor.edit_reset()
+
+        def apply():
+            edited = editor.get("1.0", "end-1c").rstrip()
+            transcript.edited_text = edited + "\n" if edited else ""
+            render()
+            dialog.destroy()
+
+        actions = ttk.Frame(dialog, padding=(12, 0, 12, 12))
+        actions.pack(fill="x")
+        ttk.Button(actions, text="취소", command=dialog.destroy).pack(side="right")
+        ttk.Button(actions, text="적용", command=apply).pack(side="right", padx=6)
+        dialog.grab_set()
+        editor.focus_set()
+
     def poll():
         nonlocal running, closing, downloading
         changed = False
@@ -232,19 +285,28 @@ def configure_window(root: tk.Tk, settings) -> None:
                 transcript.update(item)
                 changed = True
             elif kind == "metrics":
-                gpu = "CPU 분리" if item.device == "cpu" else f"VRAM {item.vram_mib:.0f} MB"
+                devices = " · ".join(f"{name} {device.upper()}" for name, device in item.devices.items())
+                gpu = ""
+                if item.vram_mib is not None:
+                    gpu = f" · VRAM {item.vram_mib:.0f} MiB"
                 if item.gpu_percent is not None:
-                    gpu = f"GPU {item.gpu_percent}% · {gpu}"
+                    gpu = f" · GPU {item.gpu_percent}%{gpu}"
                 dropped = f" · 유실 {item.dropped_frames:,} 샘플" if item.dropped_frames else ""
-                usage.set(f"CPU {item.cpu_percent:.0f}% · {gpu}{dropped}")
+                usage.set(f"{devices}{gpu}{dropped}")
+                transcript.speaker_seconds = item.speaker_seconds
+                speaking.set(" · ".join(f"{speaker} {format_duration(seconds)}"
+                                        for speaker, seconds in item.speaker_seconds.items()))
+                changed = True
             else:
                 status.set(item)
                 if kind == "done":
                     running = False
                     start.configure(text="시작", state="normal")
-                    mic_box.configure(state="readonly")
+                    input_box.configure(state="readonly")
+                    update_inputs()
                     refresh.configure(state="normal")
                     source_button.configure(state="normal")
+                    edit_button.configure(state="normal" if transcript.final else "disabled")
                 elif kind == "downloaded":
                     downloading = False
                     source_button.configure(state="normal")
@@ -253,7 +315,7 @@ def configure_window(root: tk.Tk, settings) -> None:
                         status.set(item)
         if changed:
             render()
-            save_button.configure(state="normal" if transcript.final else "disabled")
+            save_button.configure(state="normal" if transcript.final or transcript.speaker_seconds else "disabled")
         if closing and not (running or downloading):
             closing = False
             if confirm_save():
@@ -280,6 +342,8 @@ def configure_window(root: tk.Tk, settings) -> None:
     source_button.pack(side="left", padx=6)
     save_button = ttk.Button(toolbar, text="TXT 저장", command=save, state="disabled")
     save_button.pack(side="right")
+    edit_button = ttk.Button(toolbar, text="전사 편집", command=edit_transcript, state="disabled")
+    edit_button.pack(side="right", padx=(0, 6))
     start = ttk.Button(toolbar, text="시작", command=control)
     start.pack(side="right", padx=(0, 8))
     pinned = tk.BooleanVar(value=True)
@@ -289,6 +353,7 @@ def configure_window(root: tk.Tk, settings) -> None:
     ).pack(side="left", padx=(12, 0))
     refresh_mics()
     update_model_state()
+    input_box.bind("<<ComboboxSelected>>", update_inputs)
     root.bind("<Control-s>", lambda _: save())
     root.protocol("WM_DELETE_WINDOW", close)
     root.after(60, poll)

@@ -166,8 +166,9 @@ class Endpoint:
 
 
 class LiveAudio:
-    def __init__(self, microphone: str | None, report):
+    def __init__(self, microphone: str | None, report, *, include_system: bool = True):
         self.microphone = microphone
+        self.include_system = include_system
         self.report = report
         self.dropped = 0
 
@@ -187,7 +188,8 @@ class LiveAudio:
                     break
                 if stop_at is None and now >= next_scan:
                     devices = {
-                        d for d in list_devices() if d.loopback or d.id == self.microphone
+                        d for d in list_devices()
+                        if (d.loopback and self.include_system) or (not d.loopback and d.id == self.microphone)
                     }
                     changed = next_scan == 0
                     for device in list(endpoints):
@@ -201,7 +203,11 @@ class LiveAudio:
                         endpoints[device] = Endpoint(device, epoch, self.report)
                     if changed or new_devices:
                         output_count = sum(d.loopback for d in endpoints)
-                        self.report(f"시스템 오디오 · 재생 장치 {output_count}개")
+                        if self.include_system:
+                            mic = " · 마이크 사용" if any(not d.loopback for d in endpoints) else ""
+                            self.report(f"시스템 오디오 · 재생 장치 {output_count}개{mic}")
+                        else:
+                            self.report("마이크 입력" if endpoints else "마이크 연결 대기 중")
                     next_scan = now + 1.0
 
                 available = round((now - epoch - JITTER_SECONDS) * RATE)

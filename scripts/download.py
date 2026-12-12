@@ -28,9 +28,6 @@ FILES = {
         f"{RELEASE}/speaker-recongition-models/"
         "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
     ),
-    "conv_tasnet_base_libri2mix.pt": (
-        "https://download.pytorch.org/torchaudio/models/conv_tasnet_base_libri2mix.pt"
-    ),
     SEGMENTATION_PATH: (
         f"{RELEASE}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
     ),
@@ -44,15 +41,11 @@ SOURCES = (
     ("CAM++",
      "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models#assets",
      ("campplus.onnx",)),
-    ("TorchAudio Conv-TasNet Libri2Mix",
-     "https://docs.pytorch.org/audio/2.8/generated/torchaudio.pipelines.CONVTASNET_BASE_LIBRI2MIX.html",
-     ("conv_tasnet_base_libri2mix.pt",)),
 )
 REDIRECT_HOSTS = {
     "github.com": {"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
     "huggingface.co": {"cas-bridge.xethub.hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.hf.co",
                        "cdn-lfs-eu-1.hf.co"},
-    "download.pytorch.org": set(),
 }
 CHECKSUMS = {
     "zipformer/encoder-epoch-99-avg-1.int8.onnx": "8d0b1aa24fbedd4e3948564ab7facd151b8ce9b0c48fc987c541de2de3af5697",
@@ -60,7 +53,6 @@ CHECKSUMS = {
     "zipformer/joiner-epoch-99-avg-1.int8.onnx": "128b80a66a1f718488af8560f9d15895109b99ff3e573f0a0130e03774ef1ced",
     "zipformer/tokens.txt": "016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668",
     "campplus.onnx": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25",
-    "conv_tasnet_base_libri2mix.pt": "ddf97d8341f616c6d8d1a4b20dd51042760392c6543e9eaac276c9f96eba0f0e",
     "pyannote/model.int8.onnx": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
 }
 

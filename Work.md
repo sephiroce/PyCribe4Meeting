@@ -19,7 +19,7 @@ C: 다음 주까지 가능합니다.
 A: 그러면 그렇게 진행하시죠.
 ```
 
-여러 화자가 동시에 발화하는 Overlapped Speech 상황에서도 각각의 발화를 분리하여 인식하고 올바른 화자에게 할당해야 한다.
+화자가 빠르게 교대할 때 발화가 누락되지 않도록 경계를 확정하고, 화자별 누적 발언 시간을 집계한다.
 
 ## 2. Hardware Constraints
 
@@ -36,9 +36,7 @@ RTX 3090이나 고성능 서버 GPU를 전제로 설계하지 않는다.
 
 가능한 한 sherpa-onnx 기반 모델과 경량 ONNX 모델을 활용한다.
 
-CPU에서 실시간으로 처리 가능한 기능은 CPU에서 처리하고, GPU는 Speech Separation 등 상대적으로 연산량이 높은 기능에 우선 할당한다.
-
-모든 모델이 동시에 GPU에 로딩되는 구조를 피한다.
+Zipformer는 CPU에서 실행한다. Pyannote와 CAM++는 시작 시 CPU와 CUDA의 추론 시간을 비교하고, CUDA가 빠르면 GPU를 사용한다. 초기화 실패나 추론 오류가 발생하면 해당 모델을 CPU로 전환한다.
 
 ## 3. Functional Requirements
 
@@ -50,16 +48,17 @@ CPU에서 실시간으로 처리 가능한 기능은 CPU에서 처리하고, GPU
 - 한국어 Streaming ASR
 - Speaker Diarization
 - Speaker ID Tracking
-- Overlapped Speech Detection
-- Speech Separation
+- 주화자 중심 발화 구간 확정 및 누락 최소화
 - Speaker-attributed ASR
-- 실시간 화자별 텍스트 출력
-- TXT 파일 저장
+- 실시간 화자별 텍스트 및 누적 발언 시간 표시
+- 입력 모드 선택 및 장치 목록 새로 고침
+- 세션 종료 후 전사 교정 및 TXT 저장
 - 모든 추론의 로컬 실행
 - 네트워크 연결 없이 추론 가능
 
 개발 범위에서 제외하는 기능:
 
+- 겹친 발화의 독립 분리 및 전사
 - 회의 내용 요약
 - LLM
 - 번역
@@ -197,135 +196,27 @@ Rolling Window 간 Local Speaker ID를 Global Speaker ID로 매핑한다.
 
 Sherpa 기반 Diarization의 성능이나 개발 복잡도가 적절하지 않다면 NVIDIA Streaming Sortformer 또는 Nemotron Diarization을 대체 후보로 검토한다.
 
-GPU 사용량이 적은 Streaming Diarization 모델이 더 적합하다면 CPU-only 원칙을 완화할 수 있다.
+Pyannote와 CAM++의 백엔드는 실제 추론 속도와 GPU 장치 상태를 기준으로 개별 선택한다.
 
-## 7. Overlapped Speech Processing
+## 7. Backchannels and Speaker Boundaries
 
-말 겹침 처리는 본 프로젝트의 필수 기능이다.
+짧은 맞장구가 겹치면 앞서 확정된 주화자를 이어 붙인다. 이어서 다른 사람이 단독으로 발화하면 그 시점에 화자를 전환한다. 음성이 남아 있는 짧은 공백은 앞뒤 화자가 같을 때 복원한다. 화자 근거가 부족한 음성은 미확정 구간으로 남긴다.
 
-단순히 두 명 이상의 화자가 동시에 발화하는 구간을 검출하는 것으로 완료해서는 안 된다.
+## 8. Speaker Tracking and Speaking Time
 
-실제로 각 화자의 음성을 분리하고 독립적으로 ASR을 수행해야 한다.
-
-### Speech Separation Model Candidates
-
-다음 모델을 우선 검토한다.
-
-- Conv-TasNet 계열 경량 모델
-- Alibaba MossFormer2 SS 16K
-- Pyannote ToTaToNet
-- SpeechBrain SepFormer
-- 기타 공개된 경량 Speech Separation 모델
-
-MossFormer2 공식 모델:
-
-https://huggingface.co/alibabasglab/MossFormer2_SS_16K
-
-가능하면 ONNX 기반 구현을 우선 검토하고, 실제 ONNX Runtime CUDA 호환성과 성능을 확인한다.
-
-비공식 ONNX 변환 모델을 사용하는 경우 원본 모델과의 수치적 일치 여부, 라이선스 및 모델 출처를 검증한다.
-
-sherpa-onnx의 Spleeter 및 UVR처럼 음악과 보컬을 분리하는 모델을 다화자 Speech Separation 모델로 사용해서는 안 된다.
-
-### Conditional Separation
-
-Speech Separation은 중첩 발화가 감지된 구간에 대해서만 수행한다.
-
-일반 발화는 원본 음성을 그대로 ASR에 전달한다.
-
-단, 중첩 발화 전후의 충분한 문맥을 포함하여 Separation을 수행해야 한다.
-
-중첩된 프레임만 잘라 독립적으로 처리함으로써 발화 경계에서 음성 및 인식 정보가 손실되지 않도록 한다.
-
-초기 구현은 최대 두 명의 동시 발화를 지원한다.
-
-세 명 이상의 동시 발화는 추후 확장 대상으로 관리하고, 지원하지 못하는 경우 이를 명확히 기록한다.
-
-## 8. Speaker Tracking
-
-Speech Separation 모델이 출력하는 Channel Index를 실제 Speaker ID로 사용하지 않는다.
-
-다음과 같은 문제가 발생할 수 있다.
-
-```text
-Window 1:
-Channel 0 = Speaker A
-Channel 1 = Speaker B
-
-Window 2:
-Channel 0 = Speaker B
-Channel 1 = Speaker A
-```
-
-이를 해결하기 위해 다음 정보를 활용한다.
-
-- Speaker Embedding Similarity
-- Existing Speaker Cache
-- Temporal Continuity
-- Diarization Speaker Activity
-- Overlapping Window Consistency
-
-Speaker Cache는 가능한 한 신뢰도가 높은 단일 화자 음성에서 추출한 Embedding을 이용하여 갱신한다.
-
-Separation Artifact가 심한 음성으로 Speaker Cache를 오염시키지 않도록 한다.
-
-화자 매칭 신뢰도가 낮은 경우 강제로 기존 화자에게 할당하지 않고 잠정 ID 또는 Unknown 상태로 관리한다.
+Pyannote는 발화 위치와 지역 화자를 찾고 CAM++ 임베딩과 시간 창의 활동 일치도로 회의 전체에서 화자 ID를 유지한다. 확정한 각 구간의 샘플 수를 화자별로 더해 누적 시간을 계산한다. 무음을 제외하고 한 음성 구간은 한 번만 집계한다.
 
 ## 9. System Architecture
 
 ```text
-WASAPI Loopback (System Audio) / Optional Microphone
-        |
-        v
-Audio Ring Buffer
-        |
-        v
-VAD / Speaker Segmentation
-        |
-        v
-Online Speaker Tracking
-        |
-        v
-Overlap Detection
-        |
-        +-----------------------+
-        |                       |
-  Single Speaker          Multiple Speakers
-        |                       |
-        |                Speech Separation
-        |                     (GPU)
-        |                       |
-        |                Speaker Matching
-        |                       |
-        +-----------+-----------+
-                    |
-                    v
-          Speaker Audio Router
-                    |
-                    v
-       Shared Sherpa Zipformer ASR
-            (CPU / INT8)
-                    |
-                    v
-       Speaker-specific ASR Streams
-                    |
-                    v
-         Transcript Aggregator
-                    |
-                    v
-        Real-time Transcript UI
-                    |
-                    v
-               TXT Export
+WASAPI 시스템 소리 / 마이크 / 둘 다
+  → 오디오 버퍼
+  → Pyannote 발화 구간 감지
+  → CAM++ 화자 추적 및 경계 확정
+  → 공용 Zipformer 인식기와 화자별 상태
+  → 실시간 자막과 발언 시간
+  → 전사 교정 및 TXT 저장
 ```
-
-위 구조는 초기 설계안이다.
-
-실제 성능을 측정한 결과에 따라 더 효율적인 구조가 확인된다면 근거를 문서화하고 변경할 수 있다.
-
-Diarization 결과가 확정되기 전에 ASR을 먼저 실행하는 병렬 구조도 비교할 수 있다.
-
-동일 오디오 구간에 대해 여러 경로에서 생성된 결과가 중복 출력되지 않도록 한다.
 
 ## 10. Resource Optimization
 
@@ -337,8 +228,8 @@ Diarization 결과가 확정되기 전에 ASR을 먼저 실행하는 병렬 구�
 - 화자별 Streaming State만 독립적으로 관리
 - CPU 기반 INT8 추론 우선
 - ONNX Runtime 활용
-- GPU 모델 수 최소화
-- Speech Separation은 필요한 구간에서만 실행
+- Pyannote와 CAM++의 CPU/CUDA 처리 시간 비교
+- 모델별 CUDA 메모리와 오류 상태 관리
 - FP16 또는 INT8은 실제 성능과 호환성을 확인한 후 적용
 - 모델별 CPU Thread 수 최적화
 - Thread Oversubscription 방지
@@ -358,7 +249,6 @@ GPU 메모리 사용량과 CPU 사용량을 직접 측정한다.
 GPU Hardware: RTX 3050 8GB
 Peak Application VRAM: 5GB 이하 목표
 Normal Speech Latency: 2~5초
-Overlapped Speech Latency: 5~10초
 End-to-End Processing RTF: 1.0 미만
 Continuous Operation: 60분 이상
 Dropped Audio Frames: 0
@@ -366,17 +256,19 @@ Dropped Audio Frames: 0
 
 위 목표는 실제 측정 결과를 기반으로 조정하되 RTX 3050 8GB에서 정상 동작해야 한다는 조건은 유지한다.
 
-일반 발화와 중첩 발화가 지속되는 조건을 각각 측정한다.
+일반 발화와 짧은 화자 전환이 반복되는 조건을 각각 측정한다.
 
 ## 11. User Interface
 
 최소 기능만 구현한다.
 
-- 시스템 오디오 캡처 상태 표시
+- 시스템 소리, 마이크, 둘 다 선택 및 장치 목록 새로 고침
+- 캡처 상태 표시
 - 선택적 마이크 켜기 및 장치 선택
 - Start
 - Stop
-- 실시간 화자별 텍스트 출력
+- 실시간 화자별 텍스트 및 누적 시간 출력
+- 중지 후 전사 교정
 - TXT 저장
 - 모델 로딩 상태
 - CPU 및 GPU 사용량 확인
@@ -433,15 +325,11 @@ UI 개발에 앞서 CLI 환경에서 전체 Pipeline의 정상 동작을 먼저 
 - Speaker-specific ASR Routing
 - A, B, C 형태의 실시간 출력
 
-### Phase 3: Speech Separation
+### Phase 3: Speaker Boundaries and Time
 
-- 경량 Separation 모델 비교
-- RTX 3050 GPU 추론 검증
-- 중첩 발화 구간 분리
-- Chunk Boundary 처리
-- Speaker Channel Permutation 해결
-- 분리 음원의 독립 ASR
-- 일반 발화와 중첩 발화 결과 병합
+- 맞장구와 짧은 화자 전환 처리
+- 음성 구간 누락 및 중복 집계 검증
+- 화자별 누적 발언 시간 정확도 평가
 
 ### Phase 4: Optimization
 
@@ -469,21 +357,14 @@ ASR:
 - Korean CER
 - WER
 - 일반 발화 인식 정확도
-- 중첩 발화 인식 정확도
 
 Diarization:
 
 - DER
 - Speaker Confusion
 - Speaker ID Switch
-- Overlap Detection Accuracy
-
-Speech Separation:
-
-- SI-SDR Improvement
-- Separation 전후 CER 비교
-- Speaker Matching Accuracy
-- 중첩 구간의 발화 누락률
+- 발화 누락률과 화자 전환 시점 오차
+- 화자별 누적 발언 시간 오차
 
 End-to-End:
 
@@ -497,7 +378,7 @@ End-to-End:
 - Audio Frame Drop
 - 60분 연속 실행 안정성
 
-한국어 개별 화자 음원을 혼합하여 중첩 발화 테스트 데이터를 생성하고, Reference Transcript를 이용하여 정량 평가한다.
+화자별 구간과 전사가 표시된 한국어 회의 음원을 사용하여 정량 평가한다.
 
 실제 회의실 환경의 음성에서도 추가로 평가한다.
 
@@ -507,9 +388,9 @@ End-to-End:
 2. 두 화자 교대 발화
 3. 세 명 이상의 회의
 4. 짧은 Backchanneling
-5. 두 화자 동시 발화
-6. 지속적으로 중첩되는 발화
-7. 중첩 발화 이후 일반 발화 복귀
+5. 두 화자의 발화 끝과 시작이 짧게 겹치는 경우
+6. 빠른 화자 교대
+7. 맞장구 이후 주화자의 발화 유지
 8. 장시간 발화하지 않은 화자의 재등장
 9. 소음 및 Reverberation
 10. 60분 이상 연속 실행
@@ -517,7 +398,7 @@ End-to-End:
 12. 여러 앱의 동시 재생, 기본 재생 장치 변경 및 여러 재생 장치의 동시 출력
 13. 시스템 재생과 마이크를 함께 사용할 때의 화자 추적 및 중복 발화 처리
 
-분리된 음원의 음질뿐 아니라 최종 ASR 정확도 개선 여부를 중요하게 평가한다.
+최종 ASR 정확도와 화자 전환 시 발화 손실을 함께 평가한다.
 
 ## 14. Software Structure
 
@@ -529,7 +410,6 @@ project/
     audio/
     asr/
     diarization/
-    separation/
     speaker_tracking/
     pipeline/
     transcript/
@@ -562,7 +442,7 @@ project/
 - 각 단계에서 실제 모델을 실행하고 검증한다.
 - 측정하지 않은 성능을 실제 측정 결과처럼 보고하지 않는다.
 - RTX 3050 8GB보다 높은 사양을 전제로 문제를 해결하지 않는다.
-- GPU 메모리가 부족하다는 이유로 필수적인 중첩 발화 처리 기능을 제거하지 않는다.
+- CUDA 가속의 효과를 측정하고 모델별 실행 장치를 기록한다.
 - 필요시 더 경량인 모델이나 효율적인 Pipeline으로 변경한다.
 - 불필요한 UI 개발과 Over-engineering을 피한다.
 - 실제 사용자 개입이 필요한 경우에만 질문한다.
@@ -596,4 +476,4 @@ AGENTS.md의 작업 지침과 이 문서의 요구사항을 기준으로 구현 
 
 프로젝트의 최종 목표는 RTX 3050 8GB가 장착된 일반 Windows PC에서 시스템 재생 오디오에서 한국어 다화자 음성을 로컬에서 실시간으로 전사하는 것이다.
 
-가능한 한 sherpa-onnx와 경량 ONNX 모델을 활용하고, 제한된 하드웨어에서 말 겹침까지 처리할 수 있는 효율적인 시스템을 완성하라.
+sherpa-onnx와 경량 ONNX 모델을 활용해 제한된 하드웨어에서 화자 전환과 발화 시간을 안정적으로 처리한다.

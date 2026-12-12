@@ -1,10 +1,12 @@
 """Bounded streaming transcription, independent of the source and frontend."""
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
 
-from app.models import RATE, ConvTasNet, PyannoteSegmentation, Settings, SherpaEmbedding, load_recognizer
-from app.tracking import SpeakerTracker
+from app.inference import prepare_cuda
+from app.models import RATE, CamEmbedding, PyannoteSegmentation, Settings, SherpaEmbedding, load_recognizer
+from app.tracking import UNKNOWN_SPEAKER, SpeakerTracker
 
 
 @dataclass(frozen=True)
@@ -25,17 +27,15 @@ class Utterance:
 
 
 class Transcription:
-    def __init__(self, settings: Settings, segmenter, embedding, separator, recognizer, emit):
+    def __init__(self, settings: Settings, segmenter, embedding, recognizer, emit):
         self.segmenter = segmenter
-        self.separator = separator
         self.recognizer = recognizer
         self.emit = emit
         self.tracker = SpeakerTracker(embedding, settings.speaker_threshold, settings.max_speakers)
         self.hop = round(settings.hop_seconds * RATE)
         self.lookahead = round(settings.lookahead_seconds * RATE)
-        self.context = round(settings.separation_context_seconds * RATE)
         self.endpoint = round(settings.endpoint_seconds * RATE)
-        if self.hop < 1 or self.hop + self.lookahead + self.context > self.segmenter.window:
+        if self.hop < 1 or self.hop + self.lookahead > self.segmenter.window:
             raise ValueError("The segmentation window cannot cover this hop and context.")
         self.position = 0
         self.buffer_start = 0
@@ -43,17 +43,36 @@ class Transcription:
         self.active: dict[str, Utterance] = {}
         self.finished = False
         self.overlap_samples = 0
+        self.speaker_samples: Counter[str] = Counter()
+        self.last_speaker: str | None = None
 
     @classmethod
-    def load(cls, settings: Settings, emit) -> "Transcription":
+    def load(cls, settings: Settings, emit, report=lambda _: None) -> "Transcription":
         settings.check_files()
-        return cls(
-            settings,
-            PyannoteSegmentation(settings.models["segmentation"], settings.threads),
-            SherpaEmbedding(settings.models["embedding"], settings.threads),
-            ConvTasNet(settings.models["separation"], settings.separator_device, settings.threads),
-            load_recognizer(settings), emit,
+        cuda_available = (
+            {settings.segmentation_device, settings.embedding_device} != {"cpu"} and prepare_cuda(report)
         )
+        segmenter = PyannoteSegmentation(
+            settings.models["segmentation"], settings.threads, settings.segmentation_device,
+            cuda_available, report,
+        )
+        embedding = None
+        if cuda_available and settings.embedding_device != "cpu":
+            try:
+                embedding = CamEmbedding(
+                    settings.models["embedding"], settings.threads, settings.embedding_device,
+                    cuda_available, report,
+                )
+            except ValueError as exc:
+                report(f"CAM++: Sherpa CPU 추출기를 사용합니다 · {exc}")
+        if embedding is None or embedding.device == "cpu":
+            embedding = SherpaEmbedding(settings.models["embedding"], settings.threads)
+        return cls(settings, segmenter, embedding, load_recognizer(settings), emit)
+
+    @property
+    def devices(self) -> dict[str, str]:
+        return {"Pyannote": self.segmenter.device,
+                "CAM++": self.tracker.embedding.device, "Zipformer": "cpu"}
 
     def push(self, audio: np.ndarray) -> None:
         if self.finished:
@@ -77,7 +96,7 @@ class Transcription:
         self.buffer_start = self.position
         self.buffer = np.empty(0, dtype=np.float32)
         self.tracker.previous = None
-        self.tracker.last_separation = None
+        self.last_speaker = None
 
     def process(self, flush: bool) -> None:
         end = self.buffer_start + len(self.buffer)
@@ -101,27 +120,33 @@ class Transcription:
     def commit(self, audio: np.ndarray, start: int, region: slice) -> None:
         # Skip pure silence, while keeping the timeline advancing for endpointing.
         if np.max(np.abs(audio[region])) >= 1e-5:
-            activity = self.segmenter.activity(audio)
+            activity = bridge_short_gaps(audio, self.segmenter.activity(audio))
             assignment = self.tracker.identify(audio, activity, start, region)
             committed = activity[region]
             boundaries = np.flatnonzero(np.any(committed[1:] != committed[:-1], axis=1)) + region.start + 1
             cuts = [region.start, *boundaries, region.stop]
             for first, last in zip(cuts, cuts[1:]):
-                speakers = tuple(assignment[int(i)] for i in np.flatnonzero(activity[first]))
-                if len(speakers) == 1:
-                    self.feed(speakers[0], start + first, audio[first:last])
-                elif len(speakers) == 2:
+                tracks = np.flatnonzero(activity[first])
+                if not len(tracks):
+                    self.last_speaker = None
+                    continue
+                speakers = [assignment[int(track)] for track in tracks]
+                speaker = speakers[0]
+                if len(speakers) > 1:
                     self.overlap_samples += last - first
-                    left, right = max(0, first - self.context), min(len(audio), last + self.context)
-                    separated = self.separator(audio[left:right])
-                    if separated.shape != (2, right - left):
-                        raise ValueError(f"Unexpected separator output: {separated.shape}")
-                    speech = slice(first - left, last - left)
-                    # Use surrounding context for short overlaps without committing it to ASR.
-                    evidence = speech if last - first >= RATE * 0.35 else slice(None)
-                    matched = self.tracker.assign_separation(separated, speakers, start + left, evidence)
-                    for name, channel in matched.items():
-                        self.feed(name, start + first, channel[speech])
+                    if self.last_speaker in speakers and self.last_speaker != UNKNOWN_SPEAKER:
+                        speaker = self.last_speaker
+                    else:
+                        lookahead = activity[last:last + self.lookahead]
+                        solo = lookahead[lookahead.sum(axis=1) == 1]
+                        evidence = solo[:, tracks].sum(axis=0)
+                        known = [i for i, name in enumerate(speakers) if name != UNKNOWN_SPEAKER]
+                        speaker = speakers[max(known, key=evidence.__getitem__)] if known else UNKNOWN_SPEAKER
+                self.speaker_samples[speaker] += last - first
+                self.feed(speaker, start + first, audio[first:last])
+                self.last_speaker = speaker
+        else:
+            self.last_speaker = None
 
         self.decode(list(self.active.values()))
         for speaker, item in list(self.active.items()):
@@ -159,3 +184,14 @@ class Transcription:
         streams = [item.stream for item in items]
         while ready := [stream for stream in streams if self.recognizer.is_ready(stream)]:
             self.recognizer.decode_streams(ready)
+
+
+def bridge_short_gaps(audio: np.ndarray, activity: np.ndarray) -> np.ndarray:
+    """Reclaim brief, audible holes inside an otherwise continuous speaker turn."""
+    voiced = activity.any(axis=1)
+    edges = np.flatnonzero(voiced[1:] != voiced[:-1]) + 1
+    for left, right in zip(edges, edges[1:]):
+        if not voiced[left] and right - left <= RATE // 10:
+            if np.max(np.abs(audio[left:right])) >= 1e-4:
+                activity[left:right] = activity[left - 1] & activity[right]
+    return activity

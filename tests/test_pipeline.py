@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from app.models import RATE, Settings
-from app.pipeline import Transcription
+from app.pipeline import Transcription, bridge_short_gaps
 
 
 class Segmenter:
@@ -61,39 +61,27 @@ class Recognizer:
         return stream.ready
 
 
-class Separator:
-    def __init__(self):
-        self.inputs = []
-
-    def __call__(self, audio):
-        self.inputs.append(audio)
-        result = np.stack((np.full_like(audio, 0.1), np.full_like(audio, 0.2)))
-        return result[::-1] if len(self.inputs) % 2 == 0 else result
-
-
 def constant(value, seconds):
     return np.full(round(seconds * RATE), value, dtype=np.float32)
 
 
 def pipeline():
     events = []
-    separator = Separator()
     recognizer = Recognizer()
     settings = Settings(
         {}, hop_seconds=0.25, lookahead_seconds=0.25,
-        separation_context_seconds=0.10, endpoint_seconds=0.20,
+        endpoint_seconds=0.20,
     )
-    transcription = Transcription(settings, Segmenter(), embedding, separator, recognizer, events.append)
-    return transcription, separator, recognizer, events
+    transcription = Transcription(settings, Segmenter(), embedding, recognizer, events.append)
+    return transcription, recognizer, events
 
 
 def test_single_speaker_partial_and_final_and_exact_sample_count():
-    session, separator, recognizer, events = pipeline()
+    session, recognizer, events = pipeline()
     session.push(constant(0.1, 0.58))
     assert any(not event.final for event in events)
     session.finish()
     session.finish()
-    assert len(separator.inputs) == 0
     assert [(e.speaker, e.start, e.end) for e in events if e.final] == [("A", 0, round(0.58 * RATE))]
     assert len(recognizer.streams) == 1
     audio = np.concatenate(recognizer.streams[0].audio)
@@ -103,31 +91,39 @@ def test_single_speaker_partial_and_final_and_exact_sample_count():
         session.push(constant(0.1, 0.1))
 
 
-def test_overlap_separates_conditional_context_and_maps_swapped_channels():
-    session, separator, recognizer, events = pipeline()
+def test_backchannel_and_turn_boundary_count_each_voiced_sample_once():
+    session, recognizer, events = pipeline()
     signal = np.concatenate([
-        constant(0.1, 0.50), constant(0.2, 0.25),
-        constant(0.3, 0.50), constant(0.2, 0.25), constant(0.0, 0.23),
+        constant(0.1, 0.50), constant(0.3, 0.12), constant(0.1, 0.13),
+        constant(0.3, 0.08), constant(0.2, 0.35), constant(0, 0.25),
     ])
     for start in range(0, len(signal), 1317):
         session.push(signal[start:start + 1317])
     session.finish()
-    assert len(separator.inputs) == 2
-    assert np.isclose(separator.inputs[0][0], 0.2)
-    assert np.isclose(separator.inputs[-1][-1], 0.2)
-    assert session.overlap_samples == RATE // 2
-    assert 2 in recognizer.batch_sizes
-    final = [e for e in events if e.final]
-    assert {event.speaker for event in final} == {"A", "B"}
-    streams = [np.concatenate(stream.audio) for stream in recognizer.streams]
-    for stream in streams:
-        speech = stream[stream != 0]
-        assert np.allclose(speech, speech[0])
-    assert sum(np.count_nonzero(stream) for stream in streams) == 2 * RATE
+    assert session.overlap_samples == round(0.20 * RATE)
+    assert session.speaker_samples == {"A": round(0.83 * RATE), "B": round(0.35 * RATE)}
+    assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == round(1.18 * RATE)
+    assert {event.speaker for event in events if event.final} == {"A", "B"}
+
+
+def test_overlap_without_known_solo_stays_available_as_unconfirmed_speech():
+    session, _, _ = pipeline()
+    session.push(constant(0.3, 0.60))
+    session.finish()
+    assert session.speaker_samples == {"미확정": round(0.60 * RATE)}
+
+
+def test_bridge_recovers_audible_hole_without_covering_silence_or_speaker_switch():
+    activity = np.array([[1, 0], [0, 0], [1, 0], [0, 0], [1, 0], [0, 0], [0, 1]], bool)
+    fixed = bridge_short_gaps(np.array([1, 1, 1, 0, 1, 1, 1], np.float32), activity)
+    np.testing.assert_array_equal(fixed, [
+        [True, False], [True, False], [True, False], [False, False],
+        [True, False], [False, False], [False, True],
+    ])
 
 
 def test_speaker_reappears_after_window_and_tail_is_not_lost():
-    session, _, _, events = pipeline()
+    session, _, events = pipeline()
     session.push(np.concatenate([
         constant(0.1, 0.55), constant(0, 4), constant(0.2, 0.55),
         constant(0, 4), constant(0.1, 0.10),
@@ -139,7 +135,7 @@ def test_speaker_reappears_after_window_and_tail_is_not_lost():
 
 
 def test_capture_gap_preserves_sample_time_and_flushes_prior_speech():
-    session, _, _, events = pipeline()
+    session, _, events = pipeline()
     session.push(constant(0.1, 0.15))
     session.skip_gap(2 * RATE)
     session.push(constant(0.1, 0.15))

@@ -15,10 +15,9 @@ def check_install() -> None:
     import tkinter
 
     import onnxruntime
+    import kaldi_native_fbank
     import psutil
     import sherpa_onnx
-    import torch
-    from torchaudio.models import conv_tasnet_base
 
     tkinter.Tcl().eval("package require Tcl")
     if "CPUExecutionProvider" not in onnxruntime.get_available_providers():
@@ -28,7 +27,8 @@ def check_install() -> None:
 
         with soundcard():
             pass
-    print(f"Python {sys.version.split()[0]} · PyTorch {torch.__version__} · CUDA: {torch.cuda.is_available()}")
+    print(f"Python {sys.version.split()[0]} · ONNX Runtime {onnxruntime.__version__} · "
+          + ", ".join(onnxruntime.get_available_providers()))
 
 
 def main() -> int:
@@ -39,6 +39,7 @@ def main() -> int:
     mode.add_argument("--wav", type=Path, help="WAV 파일을 로컬에서 전사")
     mode.add_argument("--check-install", action="store_true", help="모델 없이 실행 환경과 추론 라이브러리 점검")
     parser.add_argument("--mic", metavar="ID", help="시스템 오디오와 함께 캡처할 마이크 ID")
+    parser.add_argument("--mic-only", action="store_true", help="시스템 소리 없이 --mic 장치만 사용")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/default.json")
     parser.add_argument("--output", type=Path, help="확정 전사를 UTF-8 TXT로 저장")
     parser.add_argument("--benchmark", type=Path, help="실행 지표를 JSON으로 저장")
@@ -60,6 +61,8 @@ def main() -> int:
 
             launch(settings)
             return 0
+        if args.mic_only and (not args.mic or args.wav):
+            raise ValueError("--mic-only는 실시간 모드에서 --mic ID와 함께 사용하세요.")
         if args.mic and not any(d.id == args.mic and not d.loopback for d in list_devices()):
             raise ValueError("--list-devices에서 확인한 마이크 ID를 입력하세요.")
 
@@ -78,6 +81,7 @@ def main() -> int:
             result = run_session(
                 settings, stop, emit, lambda msg: print(msg, file=sys.stderr), lambda _: None,
                 wav=args.wav, microphone=args.mic,
+                include_system=not args.mic_only,
             )
         except Exception:
             if args.output and transcript.final:
@@ -86,6 +90,7 @@ def main() -> int:
         finally:
             signal.signal(signal.SIGINT, previous)
         if args.output:
+            transcript.speaker_seconds = result.speaker_seconds
             transcript.save(args.output)
         if args.benchmark:
             measurements = asdict(result)

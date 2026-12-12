@@ -1,5 +1,6 @@
 """Shared session runner and transcript storage for the CLI and caption window."""
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Event
@@ -15,10 +16,16 @@ class Transcript:
         self.final: list[TranscriptEvent] = []
         self.partial: dict[str, TranscriptEvent] = {}
         self.saved_count = 0
+        self.speaker_seconds: dict[str, float] = {}
+        self.saved_speaker_seconds: dict[str, float] = {}
+        self.edited_text: str | None = None
+        self.saved_edited_text: str | None = None
 
     @property
     def has_unsaved(self) -> bool:
-        return len(self.final) > self.saved_count
+        return (len(self.final) > self.saved_count
+                or self.speaker_seconds != self.saved_speaker_seconds
+                or self.edited_text != self.saved_edited_text)
 
     def update(self, event: TranscriptEvent) -> None:
         if event.final:
@@ -30,18 +37,34 @@ class Transcript:
         else:
             self.partial.pop(event.speaker, None)
 
-    def save(self, path: Path) -> None:
+    def text(self) -> str:
+        if self.edited_text is not None:
+            return self.edited_text
         ordered = sorted(self.final, key=lambda item: item.start)
+        return "".join(f"{item.speaker}: {item.text}\n" for item in ordered)
+
+    def save(self, path: Path) -> None:
         temporary = None
         try:
             with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as file:
                 temporary = Path(file.name)
-                file.writelines(f"{item.speaker}: {item.text}\n" for item in ordered)
+                file.write(self.text())
+                if self.speaker_seconds:
+                    file.write("\n화자별 발언 시간\n")
+                    file.writelines(f"{speaker}: {format_duration(value)}\n"
+                                    for speaker, value in self.speaker_seconds.items())
             temporary.replace(path)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-        self.saved_count = len(ordered)
+        self.saved_count = len(self.final)
+        self.saved_speaker_seconds = self.speaker_seconds.copy()
+        self.saved_edited_text = self.edited_text
+
+
+def format_duration(seconds: float) -> str:
+    minutes, seconds = divmod(round(seconds), 60)
+    return f"{minutes}분 {seconds:02}초"
 
 
 @dataclass(frozen=True)
@@ -54,33 +77,52 @@ class Metrics:
     cpu_percent: float
     rss_mib: float
     gpu_percent: int | None
-    vram_mib: float
-    device: str
+    vram_mib: float | None
+    devices: dict[str, str]
+    speaker_seconds: dict[str, float]
 
     @property
     def rtf(self) -> float:
         return self.processing_seconds / self.audio_seconds if self.audio_seconds else 0.0
 
 
-def gpu_utilization(separator) -> int | None:
-    if separator.device.type != "cuda":
-        return None
+def gpu_metrics() -> tuple[int | None, float | None]:
+    # Windows WDDM can report utilization but omit per-process VRAM.
     try:
-        return separator.torch.cuda.utilization(separator.device)
-    except Exception:
-        # A missing or inaccessible NVML driver must not interrupt transcription.
-        return None
+        import pynvml as nvml
+    except ImportError:
+        return None, None
+    try:
+        nvml.nvmlInit()
+        try:
+            device = nvml.nvmlDeviceGetHandleByIndex(0)
+            utilization = nvml.nvmlDeviceGetUtilizationRates(device).gpu
+            try:
+                memory = next(
+                    (p.usedGpuMemory / 2**20 for p in nvml.nvmlDeviceGetComputeRunningProcesses(device)
+                     if p.pid == os.getpid() and isinstance(p.usedGpuMemory, int)
+                     and 0 <= p.usedGpuMemory < 2**63), None,
+                )
+            except nvml.NVMLError:
+                memory = None
+            return utilization, memory
+        finally:
+            nvml.nvmlShutdown()
+    except nvml.NVMLError:
+        return None, None
 
 
 def run_session(settings: Settings, stop: Event, emit, report, metrics,
-                *, wav: Path | None = None, microphone: str | None = None) -> Metrics:
+                *, wav: Path | None = None, microphone: str | None = None,
+                include_system: bool = True) -> Metrics:
     import psutil
 
     report("모델 불러오는 중…")
-    pipeline = Transcription.load(settings, emit)
+    pipeline = Transcription.load(settings, emit, report)
+    report(" · ".join(f"{name} {device.upper()}" for name, device in pipeline.devices.items()))
     source = None
     if wav is None:
-        source = LiveAudio(microphone, report)
+        source = LiveAudio(microphone, report, include_system=include_system)
         blocks = source.blocks(stop)
     else:
         audio = load_wav(wav)
@@ -93,15 +135,20 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
     update_at = started + 1.0
     audio_frames = 0
     inference, peak_rss = 0.0, 0.0
+    peak_vram = None
 
     def snapshot():
-        nonlocal peak_rss
+        nonlocal peak_rss, peak_vram
         peak_rss = max(peak_rss, process.memory_info().rss / 2**20)
+        devices = pipeline.devices
+        utilization, vram = gpu_metrics() if "cuda" in devices.values() else (None, None)
+        if vram is not None:
+            peak_vram = max(peak_vram or 0, vram)
         return Metrics(
             time.perf_counter() - started, audio_frames / RATE, inference,
             pipeline.overlap_samples / RATE, source.dropped if source else 0,
-            process.cpu_percent(), peak_rss, gpu_utilization(pipeline.separator),
-            pipeline.separator.used_bytes / 2**20, str(pipeline.separator.device),
+            process.cpu_percent(), peak_rss, utilization, peak_vram, devices,
+            {speaker: samples / RATE for speaker, samples in sorted(pipeline.speaker_samples.items())},
         )
 
     try:

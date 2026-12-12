@@ -1,13 +1,13 @@
 # 회의록 속기
 
-Windows 11에서 브라우저, 통화 앱, 영상 등 PC에서 재생되는 한국어 음성을 실시간으로 전사합니다. 자막 창에서 화자를 A, B, C로 표시하고 확정된 전사를 TXT로 저장합니다. 시스템 오디오를 기본 입력으로 사용하며, 내 목소리도 전사하려면 마이크를 추가할 수 있습니다. 모델과 패키지를 설치한 뒤에는 인터넷 연결 없이 실행할 수 있습니다.
+Windows 11에서 PC의 시스템 소리나 선택한 마이크의 한국어 음성을 실시간 전사합니다. 화자별 자막과 누적 발언 시간을 표시하고, 중지한 뒤 본문을 편집하여 TXT로 저장할 수 있습니다. 모델과 실행 환경을 설치하면 전사는 오프라인에서 동작합니다.
 
 ## Windows 11 설치
 
-1. **Windows 11 x64**에 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12.8을 지원하는 최신 NVIDIA 드라이버도 준비합니다. [PyTorch 설치 조합](https://pytorch.org/get-started/previous-versions/)
-2. [GitHub Actions의 Windows installer](https://github.com/sephiroce/verbatim_transcript/actions/workflows/windows-installer.yml) 실행에서 **Windows-x64-installer**를 다운로드하고 압축을 풉니다.
+1. **Windows 11 x64**와 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12 계열을 지원하는 NVIDIA 드라이버를 준비합니다. [ONNX Runtime CUDA 요구사항](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+2. [GitHub Releases](https://github.com/sephiroce/verbatim_transcript/releases/latest)에서 `VerbatimTranscript-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
 3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. Python이 포함되어 있으며 설치 중에 추론에 필요한 Python 패키지를 받습니다. NVIDIA 드라이버가 있으면 **NVIDIA GPU 가속**을 선택할 수 있습니다. 이 옵션을 끄면 CPU 패키지가 설치됩니다.
-4. 설치 후 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**를 눌러 배포처와 다운로드 주소를 확인합니다. 승인하면 약 182MiB의 모델을 내려받고 SHA-256을 검증합니다.
+4. 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**에서 배포처와 실제 파일 주소를 검토합니다. 다운로드를 승인하면 기본 모델 파일 6개를 받고 SHA-256을 검증합니다.
 
 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
 
@@ -27,9 +27,9 @@ Windows 11에서 브라우저, 통화 앱, 영상 등 PC에서 재생되는 한�
 
 ## Windows에서 자막 띄우기
 
-1. 자막 창에서 **시작**을 누르고 통화, 브라우저 또는 동영상에서 음성을 재생합니다. 창을 다른 앱 위에 띄울지는 **항상 위**로 설정합니다.
-2. 자기 목소리까지 필요하면 세션을 중지하고 마이크를 선택한 뒤 다시 시작합니다. 마이크가 표시되지 않으면 **장치 새로 고침**을 누르고 Windows의 마이크 설정을 확인합니다.
-3. **중지** 후 마지막 발화가 확정되면 **TXT 저장**을 누릅니다. 저장한 파일에는 화자와 전사 문장만 들어갑니다. 새 세션을 시작하거나 창을 닫을 때 아직 저장하지 않은 전사가 있으면 저장 여부를 묻습니다.
+1. **입력**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크를 쓰는 경우 장치도 선택합니다. 목록에 장치가 없으면 **장치 새로 고침**을 누릅니다.
+2. **시작**을 누르면 자막과 화자별 누적 발언 시간이 갱신됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
+3. **중지** 후 **전사 편집**에서 문장을 수정하고 **적용**을 누른 뒤 **TXT 저장**을 선택합니다. TXT는 교정한 본문과 화자별 발언 시간 합계를 저장합니다. 시간 합계는 음성 분석 결과로 집계합니다.
 
 Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공유 모드 루프백으로 수집합니다. 기본 장치를 바꾸거나 앱을 서로 다른 장치로 보내도 같은 세션에서 처리하도록 구성했습니다. 보호된 재생이나 독점 모드 스트림의 캡처 범위는 Windows와 드라이버의 제약을 따릅니다. [Microsoft WASAPI 루프백 문서](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording)
 
@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 ```
 
-GPU 없이 설치하려면 `setup.ps1` 명령에 `-CpuOnly`를 붙입니다. 이 경우 음원 분리도 CPU에서 실행되며 지연이 늘어날 수 있습니다. 스크립트는 프로젝트 안에 `.venv/`를 생성합니다. 모델을 승인하여 내려받으면 `models/`에 저장됩니다.
+GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환경은 프로젝트의 `.venv/`에 설치됩니다. 승인하여 받은 모델은 `models/`에 저장됩니다.
 
 ## 명령줄 실행 및 점검
 
@@ -54,14 +54,14 @@ GPU 없이 설치하려면 `setup.ps1` 명령에 `-CpuOnly`를 붙입니다. 이
 .\.venv\Scripts\python.exe -m app --check-install
 .\.venv\Scripts\python.exe -m app --list-devices
 .\.venv\Scripts\python.exe -m app --output .\meeting.txt
-.\.venv\Scripts\python.exe -m app --mic '<마이크 ID>' --output .\meeting.txt
+.\.venv\Scripts\python.exe -m app --mic '<마이크 ID>' --mic-only --output .\meeting.txt
 .\.venv\Scripts\python.exe -m app --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
 ```
 
-- CUDA 활성화 여부 확인은 `.\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"`로 합니다. CUDA 휠이 설치되어 있어도 드라이버에서 CUDA 장치를 사용할 수 없으면 기본 설정은 CPU를 고릅니다.
+- GUI 하단과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
 - `--check-install`은 모델 없이 추론 런타임을 점검합니다. 기본 모델 파일의 무결성은 `scripts/download.py --check`에서 별도로 확인합니다.
-- `configs/default.json`에서 모델 경로, CPU 스레드 수, 음원 분리 장치, 화자 유사도 기준, 처리 간격을 바꿀 수 있습니다. 별도 설정 파일은 `--config <경로>`로 선택합니다. 모델의 상대 경로는 프로젝트 루트를 기준으로 합니다.
-- `--benchmark`는 처리한 오디오 길이, 음원 분리한 구간 길이, 처리 시간, RTF, 최대 관측 프로세스 RSS, PyTorch가 기록한 최대 GPU 예약 메모리, 캡처 유실 추정값을 JSON에 저장합니다. WAV RTF는 처리량을 비교하는 지표입니다. Windows에서의 실제 자막 지연과 60분 안정성은 실시간 재생으로 확인해야 합니다.
+- `configs/default.json`의 `segmentation_device`와 `embedding_device`는 각각 `auto`, `cuda`, `cpu`를 지원합니다. `--config <경로>`로 설정 파일을 선택할 수 있으며 모델 상대 경로는 프로젝트 루트 기준입니다.
+- `--benchmark`는 처리 시간과 RTF, CPU 및 메모리 사용량, 캡처 유실 추정값, 모델별 실행 장치, 화자별 발언 시간을 JSON으로 저장합니다. Windows 드라이버가 앱별 VRAM을 제공하면 최대 관측치도 기록합니다.
 
 ## 모델과 현재 범위
 
@@ -69,10 +69,9 @@ GPU 없이 설치하려면 `setup.ps1` 명령에 `-CpuOnly`를 붙입니다. 이
 | --- | --- | --- |
 | 한국어 스트리밍 전사 | sherpa-onnx Korean Zipformer. CPU에서 INT8 인코더·조이너와 FP32 디코더를 공유하고 화자별 상태를 유지합니다. | [공식 모델 카드, Apache-2.0](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16) |
 | 발화 구간 및 말 겹침 감지 | sherpa-onnx 배포 pyannote segmentation 3.0 INT8. 짧은 간격으로 이동하는 창의 중앙 구간을 확정합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models), [원본 가중치 MIT](https://huggingface.co/pyannote/segmentation-3.0) |
-| 세션 화자 추적 | sherpa-onnx CAM++ 임베딩과 창 사이 발화 일치도를 사용합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models), [3D-Speaker, Apache-2.0](https://github.com/modelscope/3D-Speaker) |
-| 두 동시 발화의 음원 분리 | TorchAudio 8 kHz Conv-TasNet Libri2Mix. 겹친 구간에만 실행하며 CUDA를 우선합니다. | [공식 번들](https://docs.pytorch.org/audio/2.5.0/generated/torchaudio.pipelines.CONVTASNET_BASE_LIBRI2MIX.html), [TorchAudio 코드 BSD-2-Clause](https://github.com/pytorch/audio/blob/main/LICENSE). 가중치의 별도 재배포 조건은 번들 문서에서 확인되지 않아 저장소에는 다운로드 절차를 둡니다. |
+| 세션 화자 추적 | CAM++로 목소리 특징을 비교해 시간 창이 바뀌거나 화자가 다시 등장할 때 ID를 유지합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models), [3D-Speaker, Apache-2.0](https://github.com/modelscope/3D-Speaker) |
 
-분리 모델은 영어 Libri2Mix로 학습되었습니다. 한국어 중첩 발화에서의 정확도는 검증이 필요합니다. 동시 발화는 두 명까지 처리하고, 한 세션에서 기본 8명의 화자를 추적합니다. 기존 화자와 분리 채널의 연결 근거가 부족하면 잠정 화자 번호를 표시합니다. 마이크로 새어 들어온 시스템 오디오는 상관도 기반으로 줄이며, 스피커와 마이크 배치에 따라 잔향이 남을 수 있습니다.
+Zipformer는 CPU에서 실행합니다. Pyannote와 CAM++의 `auto`는 시작할 때 CPU와 CUDA 추론 시간을 비교하고, CUDA가 10% 이상 빠른 경우 모델별로 선택합니다. CUDA 초기화나 추론이 실패한 모델은 CPU로 전환합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
 ## Linux 유닛 테스트
 
@@ -90,4 +89,10 @@ python3 -m venv .venv
 
 Linux에서 NSIS, curl, sha256sum을 준비하고 `./packaging/build-windows.sh`를 실행하면 `dist/VerbatimTranscript-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. 빌드 스크립트는 배포용 Python 3.11 런타임을 내려받아 해시를 대조합니다. GitHub Actions는 같은 스크립트로 설치 파일을 만들고 Windows 러너에서 CPU 설치와 시작 메뉴 바로 가기를 점검합니다. [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
 
-Windows 실기에서는 마이크를 끈 상태로 브라우저와 통화 앱 재생부터 확인하고, 이어서 기본·동시 재생 장치, 말 겹침, 60분 연속 전사를 점검합니다. 정량 평가 항목과 RTX 3050 8GB 목표는 [Work.md](Work.md)에 있습니다.
+Windows 실기에서는 입력 전환, 짧은 맞장구, 화자 전환 정확도, 캡처 유실, RTX 3050 8GB의 60분 안정성을 각각 점검합니다. 정량 평가 항목은 [Work.md](Work.md)에 있습니다.
+
+## 이후 작업
+
+1. 겹쳐 말한 화자의 음성 분리와 각 발화의 독립 전사
+2. 회의 목적과 용도에 맞는 회의록 작성 방법 및 출력 양식 정리
+3. 저장된 음성을 대상으로 정확도를 우선한 오프라인 속기와 회의록 작성
