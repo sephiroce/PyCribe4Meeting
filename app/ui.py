@@ -1,4 +1,6 @@
 """Windows live transcription and session controls."""
+from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
@@ -6,10 +8,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
+from app import ui_theme as theme
 from app.audio import list_devices
 from app.models import RATE
 from app.pipeline import TranscriptEvent
-from app.session import Transcript, format_duration, run_session
+from app.session import Transcript, run_session
 from app.tracking import UNKNOWN_SPEAKER
 from scripts.download import MODEL_SIZE_SUMMARY, SOURCES, install_approved_models, source_text
 
@@ -40,7 +43,8 @@ def review_model_sources(root, approved) -> None:
     contents.pack(expand=True, fill="both")
     scroll = ttk.Scrollbar(contents)
     scroll.pack(side="right", fill="y")
-    addresses = tk.Text(contents, width=80, height=12, wrap="char", yscrollcommand=scroll.set)
+    addresses = tk.Text(contents, width=80, height=12, wrap="char", yscrollcommand=scroll.set,
+                        padx=10, pady=10, **theme.EDITOR)
     addresses.insert("1.0", source_text())
     addresses.configure(state="disabled")
     addresses.pack(side="left", expand=True, fill="both")
@@ -63,62 +67,167 @@ def review_model_sources(root, approved) -> None:
     dialog.focus_set()
 
 
-def caption_time(sample: int) -> str:
+def caption_time(sample: int, *, clock: bool = False) -> str:
     minutes, seconds = divmod(sample // RATE, 60)
     hours, minutes = divmod(minutes, 60)
-    return f"{hours:02}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
+    return f"{hours:02}:{minutes:02}:{seconds:02}" if hours or clock else f"{minutes:02}:{seconds:02}"
 
 
-def caption_line(event: TranscriptEvent) -> str:
-    speaker = "화자 미확정" if event.speaker == UNKNOWN_SPEAKER else f"화자{event.speaker}"
+def caption_heading(event: TranscriptEvent, transcript: Transcript) -> str:
+    speaker = f"화자 {transcript.speaker_label(event.speaker)}"
     if event.final:
         timing = f"{caption_time(event.start)} - {caption_time(event.end)}"
     else:
-        timing = "발성중" if event.speaking else "확정 중"
-    text = f" {event.text}" if event.text else ""
-    overlap = " (겹침 가능)" if event.possible_overlap else ""
-    return f"[{speaker} {timing}]{text}{overlap}"
+        timing = "발성 중" if event.speaking else "확정 중"
+    return f"{speaker}   {timing}"
+
+
+def speaker_color(speaker: str) -> int:
+    return (ord(speaker) - ord("A")) % len(theme.PALETTE) if speaker != UNKNOWN_SPEAKER else 0
+
+
+class AudioPeaks:
+    """Bounded peak levels for drawing a waveform without storing audio."""
+
+    def __init__(self):
+        self.samples_per_peak = RATE // 10
+        self.values: list[float] = []
+
+    def update(self, sample: int, peak: float) -> None:
+        while sample // self.samples_per_peak >= 1200:
+            self.values = [max(self.values[index:index + 2]) for index in range(0, len(self.values), 2)]
+            self.samples_per_peak *= 2
+        index = sample // self.samples_per_peak
+        self.values.extend([0.0] * (index + 1 - len(self.values)))
+        self.values[index] = max(self.values[index], peak)
+
+
+def draw_timeline(canvas: tk.Canvas, transcript: Transcript, elapsed: int, peaks: AudioPeaks) -> None:
+    canvas.delete("all")
+    width = canvas.winfo_width()
+    if width < 240:
+        return
+    events = sorted([*transcript.final, *transcript.partial.values()], key=lambda event: event.start)
+    end = max(elapsed, max((event.end for event in events), default=0), 1)
+    left, right = 184, width - 22
+    track_width = right - left
+    for step in range(5):
+        x = left + track_width * step / 4
+        anchor = "w" if step == 0 else "e" if step == 4 else "center"
+        canvas.create_text(x, 12, text=caption_time(end * step // 4), anchor=anchor,
+                           fill=theme.MUTED, font=(theme.FONT, 9))
+    canvas.create_line(left, 38, right, 38, fill=theme.BORDER)
+    for index, peak in enumerate(peaks.values):
+        if peak > 0:
+            x = left + track_width * min(1, index * peaks.samples_per_peak / end)
+            height = 12 * min(1, peak ** 0.5)
+            canvas.create_line(x, 38 - height, x, 38 + height, fill="#66839e")
+
+    tracks = defaultdict(list)
+    for event in events:
+        start_x = left + int(track_width * event.start / end)
+        end_x = min(right, max(start_x + 2, left + round(track_width * event.end / end)))
+        segments = tracks[event.speaker]
+        if segments and start_x <= segments[-1][1] + 1:
+            segments[-1] = (segments[-1][0], max(segments[-1][1], end_x))
+        else:
+            segments.append((start_x, end_x))
+    speakers = sorted(tracks.keys() | transcript.speaker_seconds.keys())
+    for row, speaker in enumerate(speakers):
+        y = 56 + row * 22
+        color, _ = theme.PALETTE[speaker_color(speaker)]
+        label = f"화자 {transcript.speaker_label(speaker)}"
+        total = transcript.speaker_seconds.get(speaker, 0)
+        canvas.create_text(10, y + 5, text=(label[:11] + "…") if len(label) > 12 else label,
+                           anchor="w", fill=color, font=(theme.FONT, 9, "bold"))
+        canvas.create_text(left - 10, y + 5, text=caption_time(round(total * RATE)), anchor="e",
+                           fill=theme.MUTED, font=(theme.FONT, 9))
+        canvas.create_rectangle(left, y, right, y + 10, fill=theme.CONTROL, width=0)
+        for start_x, end_x in tracks.get(speaker, ()):
+            canvas.create_rectangle(start_x, y, end_x, y + 10, fill=color, width=0)
+    canvas.configure(scrollregion=(0, 0, width, 57 + 22 * len(speakers)))
 
 
 def configure_window(root: tk.Tk, settings) -> None:
     root.title("회의록 속기")
-    root.geometry(f"1000x540+{max(0, (root.winfo_screenwidth() - 1000) // 2)}+32")
-    root.minsize(720, 490)
+    width = min(1320, root.winfo_screenwidth() - 48)
+    height = min(800, root.winfo_screenheight() - 90)
+    root.geometry(f"{width}x{height}+{max(0, (root.winfo_screenwidth() - width) // 2)}+24")
+    root.minsize(820, 570)
     root.attributes("-topmost", True)
-    root.configure(bg="#111827")
-    ttk.Style(root).theme_use("clam")
+    theme.apply_theme(root)
+    root.after_idle(theme.dark_title, root)
 
-    panel = ttk.Frame(root, padding=12)
-    panel.pack(side="left", fill="y")
-    heading = ("Malgun Gothic", 11, "bold")
-    ttk.Label(panel, text="설정", font=heading).pack(anchor="w", pady=(0, 10))
-    ttk.Label(panel, text="입력").pack(anchor="w")
-    input_box = ttk.Combobox(panel, state="readonly", width=23,
-                             values=("시스템 소리", "마이크", "시스템 소리 + 마이크"))
+    header = ttk.Frame(root, padding=(22, 16))
+    header.pack(fill="x")
+    header.columnconfigure(1, weight=1)
+    status = tk.StringVar()
+    clock = tk.StringVar(value="00:00:00")
+    indicator = ttk.Frame(header)
+    indicator.grid(row=0, column=0, sticky="nw", padx=(0, 24))
+    recording = ttk.Label(indicator, text="준비", style="Status.TLabel")
+    recording.pack(anchor="w")
+    ttk.Label(indicator, textvariable=clock, style="Clock.TLabel", width=9).pack(anchor="w")
+    ttk.Label(indicator, textvariable=status, wraplength=210, style="Muted.TLabel").pack(anchor="w")
+    materials = ttk.Frame(header, padding=(20, 1, 10, 0))
+    materials.grid(row=0, column=1, sticky="nw")
+    ttk.Label(materials, text="회의 자료", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+    ttk.Label(materials, text="준비 중", style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=8)
+    for column, label in enumerate(("자료 첨부", "예상 용어 입력")):
+        ttk.Button(materials, text=label, state="disabled").grid(row=1, column=column, sticky="w", padx=(0, 8), pady=8)
+    actions = ttk.Frame(header)
+    actions.grid(row=0, column=2, sticky="ne")
+
+    tk.Frame(root, bg=theme.BORDER, height=1).pack(fill="x")
+    panel = ttk.Frame(root, padding=(22, 10))
+    panel.pack(fill="x")
+    panel.columnconfigure(1, weight=1)
+    panel.columnconfigure(2, weight=1)
+    ttk.Label(panel, text="입력").grid(row=0, column=0, sticky="w", pady=(0, 4))
+    input_box = ttk.Combobox(panel, state="readonly", width=19,
+                            values=("시스템 소리", "마이크", "시스템 소리 + 마이크"))
     input_box.current(0)
-    input_box.pack(fill="x", pady=(2, 8))
-    ttk.Label(panel, text="마이크 장치").pack(anchor="w")
-    mic_box = ttk.Combobox(panel, state="disabled", width=23)
-    mic_box.pack(fill="x", pady=(2, 6))
-    status = tk.StringVar(value="준비")
+    input_box.grid(row=1, column=0, sticky="ew", padx=(0, 12))
+    ttk.Label(panel, text="마이크 장치").grid(row=0, column=1, sticky="w", pady=(0, 4))
+    mic_box = ttk.Combobox(panel, state="disabled", width=16)
+    mic_box.grid(row=1, column=1, sticky="ew", padx=(0, 12))
+    ttk.Label(panel, text="화자 수 · 최대 인원").grid(row=0, column=2, sticky="w", pady=(0, 4))
+    speaker_box = ttk.Combobox(panel, state="readonly", width=10,
+                              values=("자동", *(f"{count}명" for count in range(1, 27))))
+    speaker_box.current(0)
+    speaker_box.grid(row=1, column=2, sticky="ew", padx=(0, 12))
     usage = tk.StringVar()
-    speaking = tk.StringVar()
 
-    captions = ttk.Frame(root, padding=12)
-    captions.pack(side="right", expand=True, fill="both")
-    ttk.Label(captions, text="실시간 전사", font=heading).pack(anchor="w", pady=(0, 10))
-    transcript_view = ttk.Frame(captions)
-    transcript_view.pack(expand=True, fill="both")
-    scroll = ttk.Scrollbar(transcript_view)
+    footer = ttk.Frame(root, padding=(22, 9, 22, 6))
+    footer.pack(side="bottom", fill="x")
+    timeline_header = ttk.Frame(footer)
+    timeline_header.pack(fill="x", pady=(0, 4))
+    ttk.Label(timeline_header, text="화자별 발언 구간", style="Section.TLabel").pack(side="left")
+    ttk.Label(timeline_header, textvariable=usage, style="Muted.TLabel").pack(side="right")
+    timeline = tk.Canvas(footer, height=125, bg=theme.PANEL, borderwidth=0, highlightthickness=0,
+                         yscrollincrement=22)
+    track_scroll = ttk.Scrollbar(footer, command=timeline.yview)
+    track_scroll.pack(side="right", fill="y")
+    timeline.configure(yscrollcommand=track_scroll.set)
+    timeline.pack(fill="x", expand=True)
+
+    captions = ttk.Frame(root, padding=(22, 18, 22, 18), style="Base.TFrame")
+    captions.pack(expand=True, fill="both")
+    scroll = ttk.Scrollbar(captions)
     scroll.pack(side="right", fill="y")
     view = tk.Text(
-        transcript_view, wrap="word", width=1, height=5, bg="#111827", fg="#f8fafc", spacing3=5,
-        font=("Malgun Gothic", 16), padx=16, pady=8, relief="flat", state="disabled",
-        yscrollcommand=scroll.set,
+        captions, wrap="word", width=1, height=5, font=(theme.FONT, 15),
+        padx=6, state="disabled", yscrollcommand=scroll.set, **theme.EDITOR,
     )
     view.pack(expand=True, fill="both")
     scroll.configure(command=view.yview)
-    view.tag_config("partial", foreground="#a5b4fc")
+    view.tag_config("empty", foreground=theme.MUTED, lmargin1=16, spacing1=10)
+    view.tag_config("gap", font=(theme.FONT, 8))
+    for index, (accent, surface) in enumerate((*theme.PALETTE, (theme.ORANGE, "#392b26"),
+                                               (theme.MUTED, theme.PANEL))):
+        view.tag_config(f"card{index}", background=surface, lmargin1=20, lmargin2=20, rmargin=20)
+        view.tag_config(f"title{index}", foreground=accent, font=(theme.FONT, 12, "bold"), spacing1=15, spacing3=8)
+    view.tag_config("body", spacing3=17)
 
     transcript = Transcript()
     events = SimpleQueue()
@@ -127,6 +236,9 @@ def configure_window(root: tk.Tk, settings) -> None:
     downloading = False
     closing = False
     microphones = []
+    detected_speakers = set()
+    elapsed = 0
+    peaks = AudioPeaks()
     last_render = None
 
     def refresh_mics():
@@ -154,7 +266,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         nonlocal last_render
         final = sorted(transcript.final[-120:], key=lambda event: event.start)
         partial = sorted(transcript.partial.values(), key=lambda event: event.start)
-        current = (final, partial, transcript.edited_text)
+        current = (final, partial, transcript.edited_text, dict(transcript.speaker_names), running)
         if current == last_render:
             return
         last_render = current
@@ -163,10 +275,23 @@ def configure_window(root: tk.Tk, settings) -> None:
         view.configure(state="normal")
         view.delete("1.0", "end")
         if transcript.edited_text is not None:
-            view.insert("end", transcript.edited_text)
+            view.insert("end", transcript.edited_text, "body")
+        elif not final and not partial:
+            hint = "발화를 기다리는 중…" if running else "입력을 선택하고 시작하세요."
+            view.insert("end", hint, "empty")
         else:
             for event in sorted(final + partial, key=lambda event: event.start):
-                view.insert("end", caption_line(event) + "\n", "" if event.final else "partial")
+                index = speaker_color(event.speaker)
+                if not event.final:
+                    index = len(theme.PALETTE)
+                elif event.speaker == UNKNOWN_SPEAKER:
+                    index = len(theme.PALETTE) + 1
+                card = f"card{index}"
+                view.insert("end", caption_heading(event, transcript) + "\n", (card, f"title{index}"))
+                view.insert("end", (event.text or "전사 중…") + "\n", (card, "body"))
+                view.insert("end", "\n", "gap")
+            if running and not partial:
+                view.insert("end", "다음 발화 대기 중…", "empty")
         view.configure(state="disabled")
         if at_bottom:
             view.see("end")
@@ -174,7 +299,7 @@ def configure_window(root: tk.Tk, settings) -> None:
             view.yview_moveto(old_scroll)
 
     def control():
-        nonlocal running, transcript
+        nonlocal running, transcript, elapsed, peaks
         if running:
             stop.set()
             start.configure(state="disabled")
@@ -187,29 +312,39 @@ def configure_window(root: tk.Tk, settings) -> None:
             return
         if not confirm_save():
             return
+        count = speaker_box.current()
+        session_settings = replace(settings, max_speakers=count) if count > 0 else settings
         transcript = Transcript()
-        render()
+        detected_speakers.clear()
         save_button.configure(state="disabled")
         edit_button.configure(state="disabled")
+        rename_button.configure(state="disabled")
         usage.set("")
-        speaking.set("")
+        elapsed = 0
+        peaks = AudioPeaks()
+        clock.set(caption_time(elapsed, clock=True))
         stop.clear()
         running = True
+        render()
+        draw_timeline(timeline, transcript, elapsed, peaks)
         microphone = microphones[selected].id if mode != 0 else None
         status.set("모델 불러오는 중…")
-        start.configure(text="중지")
+        recording.configure(text="시작 중", style="Status.TLabel")
+        start.configure(text="중지", style="Stop.TButton")
         input_box.configure(state="disabled")
         mic_box.configure(state="disabled")
+        speaker_box.configure(state="disabled")
         refresh.configure(state="disabled")
         source_button.configure(state="disabled")
 
         def work():
             try:
                 run_session(
-                    settings, stop, lambda event: events.put(("text", event)),
+                    session_settings, stop, lambda event: events.put(("text", event)),
                     lambda msg: events.put(("status", msg)),
                     lambda data: events.put(("metrics", data)), microphone=microphone,
                     include_system=mode != 1,
+                    audio_level=lambda sample, peak: events.put(("level", (sample, peak))),
                 )
                 events.put(("done", "중지됨"))
             except Exception as exc:
@@ -267,6 +402,48 @@ def configure_window(root: tk.Tk, settings) -> None:
         answer = messagebox.askyesnocancel("전사 저장", "현재 전사를 TXT 파일로 저장할까요?", parent=root)
         return answer is False or (answer is True and save())
 
+    def rename_speaker():
+        speakers = sorted(detected_speakers)
+        dialog = tk.Toplevel(root)
+        dialog.title("화자 이름")
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        frame = ttk.Frame(dialog, padding=18)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="화자").pack(anchor="w")
+        choices = ttk.Combobox(frame, values=[f"화자 {speaker}" for speaker in speakers], state="readonly")
+        choices.current(0)
+        choices.pack(fill="x", pady=(3, 10))
+        ttk.Label(frame, text="표시 이름").pack(anchor="w")
+        name = tk.StringVar()
+        entry = ttk.Entry(frame, textvariable=name, width=34)
+        entry.pack(fill="x", pady=(3, 12))
+
+        def select(_event=None):
+            name.set(transcript.speaker_names.get(speakers[choices.current()], ""))
+
+        def apply(_event=None):
+            speaker = speakers[choices.current()]
+            display = " ".join(name.get().split())
+            if display:
+                transcript.speaker_names[speaker] = display
+            else:
+                transcript.speaker_names.pop(speaker, None)
+            render()
+            draw_timeline(timeline, transcript, elapsed, peaks)
+            dialog.destroy()
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="적용", command=apply).pack(side="right")
+        ttk.Button(buttons, text="취소", command=dialog.destroy).pack(side="right", padx=6)
+        choices.bind("<<ComboboxSelected>>", select)
+        dialog.bind("<Return>", apply)
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        select()
+        dialog.grab_set()
+        entry.focus_set()
+
     def edit_transcript():
         dialog = tk.Toplevel(root)
         dialog.title("전사 편집")
@@ -276,8 +453,8 @@ def configure_window(root: tk.Tk, settings) -> None:
         frame.pack(expand=True, fill="both")
         scroll = ttk.Scrollbar(frame)
         scroll.pack(side="right", fill="y")
-        editor = tk.Text(frame, undo=True, wrap="word", font=("Malgun Gothic", 12),
-                         yscrollcommand=scroll.set)
+        editor = tk.Text(frame, undo=True, wrap="word", font=(theme.FONT, 12),
+                         yscrollcommand=scroll.set, padx=12, pady=10, **theme.EDITOR)
         editor.pack(expand=True, fill="both")
         scroll.configure(command=editor.yview)
         editor.insert("1.0", transcript.text())
@@ -286,6 +463,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         def apply():
             edited = editor.get("1.0", "end-1c").rstrip()
             transcript.edited_text = edited + "\n" if edited else ""
+            rename_button.configure(state="disabled")
             render()
             dialog.destroy()
 
@@ -297,7 +475,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         editor.focus_set()
 
     def poll():
-        nonlocal running, closing, downloading
+        nonlocal running, closing, downloading, elapsed
         changed = False
         while True:
             try:
@@ -306,7 +484,11 @@ def configure_window(root: tk.Tk, settings) -> None:
                 break
             if kind == "text":
                 transcript.update(item)
+                if item.speaker != UNKNOWN_SPEAKER:
+                    detected_speakers.add(item.speaker)
                 changed = True
+            elif kind == "level":
+                peaks.update(*item)
             elif kind == "metrics":
                 devices = " · ".join(f"{name} {device.upper()}" for name, device in item.devices.items())
                 gpu = ""
@@ -317,19 +499,24 @@ def configure_window(root: tk.Tk, settings) -> None:
                 dropped = f" · 유실 {item.dropped_frames:,} 샘플" if item.dropped_frames else ""
                 usage.set(f"{devices}{gpu}{dropped}")
                 transcript.speaker_seconds = item.speaker_seconds
-                speaking.set(" · ".join(f"{speaker} {format_duration(seconds)}"
-                                        for speaker, seconds in item.speaker_seconds.items()))
+                elapsed = round(item.elapsed * RATE)
+                clock.set(caption_time(elapsed, clock=True))
+                if running and not stop.is_set():
+                    recording.configure(text="● 실시간 속기 중", style="Recording.TLabel")
                 changed = True
             else:
                 status.set(item)
                 if kind == "done":
                     running = False
-                    start.configure(text="시작", state="normal")
+                    recording.configure(text="세션 종료", style="Status.TLabel")
+                    start.configure(text="시작", state="normal", style="Primary.TButton")
                     input_box.configure(state="readonly")
+                    speaker_box.configure(state="readonly")
                     update_inputs()
                     refresh.configure(state="normal")
                     source_button.configure(state="normal")
                     edit_button.configure(state="normal" if transcript.final else "disabled")
+                    changed = True
                 elif kind == "downloaded":
                     downloading = False
                     source_button.configure(state="normal")
@@ -338,6 +525,8 @@ def configure_window(root: tk.Tk, settings) -> None:
                         status.set(item)
         if changed:
             render()
+            draw_timeline(timeline, transcript, elapsed, peaks)
+            rename_button.configure(state="normal" if detected_speakers and transcript.edited_text is None else "disabled")
             save_button.configure(state="normal" if transcript.final or transcript.speaker_seconds else "disabled")
         if closing and not (running or downloading):
             closing = False
@@ -358,27 +547,30 @@ def configure_window(root: tk.Tk, settings) -> None:
             root.destroy()
 
     refresh = ttk.Button(panel, text="장치 새로 고침", command=refresh_mics)
-    refresh.pack(fill="x", pady=(0, 4))
+    refresh.grid(row=1, column=3, sticky="ew", padx=(0, 8))
     source_button = ttk.Button(
         panel, text="모델 출처", command=lambda: review_model_sources(root, begin_download)
     )
-    source_button.pack(fill="x", pady=(0, 12))
-    start = ttk.Button(panel, text="시작", command=control)
-    start.pack(fill="x", pady=(0, 4))
-    edit_button = ttk.Button(panel, text="전사 편집", command=edit_transcript, state="disabled")
-    edit_button.pack(fill="x", pady=(0, 4))
-    save_button = ttk.Button(panel, text="TXT 저장", command=save, state="disabled")
-    save_button.pack(fill="x")
+    source_button.grid(row=1, column=4, sticky="ew")
+    start = ttk.Button(actions, text="시작", command=control, style="Primary.TButton", width=8)
+    start.pack(side="left", ipadx=5, ipady=11, padx=(0, 8))
+    edit_button = ttk.Button(actions, text="전사 편집", command=edit_transcript, state="disabled")
+    edit_button.pack(side="left", ipady=11, padx=(0, 8))
+    save_button = ttk.Button(actions, text="TXT 저장", command=save, state="disabled")
+    save_button.pack(side="left", ipady=11)
+    rename_button = ttk.Button(timeline_header, text="화자 이름", command=rename_speaker, state="disabled")
+    rename_button.pack(side="left", padx=10)
     pinned = tk.BooleanVar(value=True)
     ttk.Checkbutton(
         panel, text="항상 위", variable=pinned,
         command=lambda: root.attributes("-topmost", pinned.get()),
-    ).pack(anchor="w", pady=8)
-    for label in (status, usage, speaking):
-        ttk.Label(panel, textvariable=label, wraplength=210).pack(anchor="w", pady=(0, 4))
+    ).grid(row=0, column=4, sticky="e")
     refresh_mics()
     update_model_state()
     input_box.bind("<<ComboboxSelected>>", update_inputs)
+    timeline.bind("<Configure>", lambda _: draw_timeline(timeline, transcript, elapsed, peaks))
+    captions.bind("<Configure>", lambda event: view.pack_configure(padx=max(0, (event.width - 900) // 7)))
     root.bind("<Control-s>", lambda _: save())
     root.protocol("WM_DELETE_WINDOW", close)
+    render()
     root.after(60, poll)

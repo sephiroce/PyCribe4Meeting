@@ -38,8 +38,9 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_: str(export))
     monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda *_, **__: None)
 
-    def transcribe(settings, stop, emit, report, metrics, *, microphone, include_system):
-        selected.append((microphone, include_system))
+    def transcribe(settings, stop, emit, report, metrics, *, microphone, include_system, audio_level):
+        selected.append((microphone, include_system, settings.max_speakers))
+        audio_level(0, 0.5)
         emit(TranscriptEvent("A", "초안", 0, RATE, False))
         assert stop.wait(2)
         emit(TranscriptEvent("A", "저장할 문장", 0, 2 * RATE, True, possible_overlap=True))
@@ -49,36 +50,52 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         ui.configure_window(root, Settings({}))
         controls = {widget.cget("text"): widget for widget in widgets(root)
                     if isinstance(widget, ui.ttk.Button)}
-        input_mode, selector = [widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox)]
+        input_mode, selector, speakers = [widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox)]
         caption = next(widget for widget in widgets(root) if isinstance(widget, ui.tk.Text))
         contents = lambda: caption.get("1.0", "end")
         root.update_idletasks()
-        assert caption.winfo_rootx() > input_mode.winfo_rootx() + input_mode.winfo_width()
+        assert caption.winfo_rooty() > input_mode.winfo_rooty() + input_mode.winfo_height()
+        assert controls["자료 첨부"].instate(["disabled"])
+        assert controls["예상 용어 입력"].instate(["disabled"])
+        assert speakers.get() == "자동"
+        speakers.current(3)
         input_mode.current(1)
         controls["장치 새로 고침"].invoke()
         assert selector.current() == 0
 
         controls["시작"].invoke()
-        wait_until(root, lambda: "[화자A 발성중] 초안" in contents())
+        wait_until(root, lambda: "화자 A   발성 중\n초안" in contents())
         assert controls["전사 편집"].instate(["disabled"])
-        assert selected == [("mic", False)]
+        assert speakers.instate(["disabled"])
+        assert selected == [("mic", False, 3)]
+        controls["화자 이름"].invoke()
+        name_dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+        entry = next(w for w in widgets(name_dialog) if isinstance(w, ui.ttk.Entry)
+                     and not isinstance(w, ui.ttk.Combobox))
+        entry.insert(0, "김민수")
+        apply = next(w for w in widgets(name_dialog) if isinstance(w, ui.ttk.Button) and w.cget("text") == "적용")
+        apply.invoke()
+        assert "화자 A · 김민수   발성 중" in contents()
         controls["시작"].invoke()
-        wait_until(root, lambda: "[화자A 00:00 - 00:02] 저장할 문장 (겹침 가능)" in contents())
-        assert "발성중" not in contents()
+        wait_until(root, lambda: "화자 A · 김민수   00:00 - 00:02\n저장할 문장" in contents())
+        assert "발성 중" not in contents()
+        assert "겹침 가능" not in contents()
         assert controls["시작"].cget("text") == "시작"
+        controls["TXT 저장"].invoke()
+        assert export.read_text(encoding="utf-8") == "A · 김민수: 저장할 문장\n"
 
-        controls["시작"].invoke()
-        assert "저장할 문장" in contents()
-        assert selected == [("mic", False)]
         controls["전사 편집"].invoke()
         dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
         editor = next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text))
-        assert editor.get("1.0", "end-1c") == "A: 저장할 문장\n"
+        assert editor.get("1.0", "end-1c") == "A · 김민수: 저장할 문장\n"
         editor.delete("1.0", "end")
         editor.insert("1.0", "A: 수정한 문장")
         apply = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Button) and w.cget("text") == "적용")
         apply.invoke()
         assert "수정한 문장" in contents()
+        controls["시작"].invoke()
+        assert "수정한 문장" in contents()
+        assert selected == [("mic", False, 3)]
         controls["TXT 저장"].invoke()
         assert export.read_text(encoding="utf-8") == "A: 수정한 문장\n"
     finally:
@@ -87,15 +104,30 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
 
 def test_caption_format_handles_active_speech_without_text_and_long_sessions():
     pytest.importorskip("tkinter")
-    from app.ui import caption_line
+    from app.session import Transcript
+    from app.ui import caption_heading
 
-    assert caption_line(TranscriptEvent("C", "", 0, 1, False)) == "[화자C 발성중]"
-    assert caption_line(TranscriptEvent("미확정", "초안", 0, 1, False, speaking=False)) == (
-        "[화자 미확정 확정 중] 초안"
+    transcript = Transcript()
+    assert caption_heading(TranscriptEvent("C", "", 0, 1, False), transcript) == "화자 C   발성 중"
+    assert caption_heading(TranscriptEvent("미확정", "초안", 0, 1, False, speaking=False), transcript) == (
+        "화자 미확정   확정 중"
     )
-    assert caption_line(TranscriptEvent("B", "긴 회의", 3601 * RATE, 3603 * RATE, True)) == (
-        "[화자B 01:00:01 - 01:00:03] 긴 회의"
+    assert caption_heading(TranscriptEvent("B", "긴 회의", 3601 * RATE, 3603 * RATE, True), transcript) == (
+        "화자 B   01:00:01 - 01:00:03"
     )
+
+
+def test_waveform_condenses_long_sessions_and_preserves_capture_gaps():
+    pytest.importorskip("tkinter")
+    from app.ui import AudioPeaks
+
+    peaks = AudioPeaks()
+    peaks.update(0, 0.3)
+    peaks.update(RATE // 10, 0.8)
+    peaks.update(3600 * RATE, 0.5)
+    assert len(peaks.values) <= 1200
+    assert peaks.values[:2] == [0.8, 0.0]
+    assert peaks.values[-1] == 0.5
 
 
 def test_model_review_requires_confirmation_before_downloading(monkeypatch):

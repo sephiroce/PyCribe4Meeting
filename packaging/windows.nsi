@@ -7,6 +7,7 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 !include "Sections.nsh"
 !include "x64.nsh"
+!include "nsDialogs.nsh"
 
 !define PRODUCT_NAME "회의록 속기"
 !define START_LINK "${PRODUCT_NAME}.lnk"
@@ -15,11 +16,17 @@ ManifestDPIAware true
 !define CPU_INSTALL_SIZE "450 MiB"
 !define GPU_INSTALL_SIZE "3.2 GiB"
 !define MODEL_INSTALL_SIZE "163 MiB"
+!define SETUP_BG "101923"
+!define SETUP_PANEL "182430"
+!define SETUP_TEXT "EDF3FA"
+!define SETUP_MUTED "A6B6C7"
+!define SETUP_BLUE "8AC6FF"
 
 Name "${PRODUCT_NAME}"
 OutFile "${OUTPUT_EXE}"
 InstallDir "$LOCALAPPDATA\Programs\VerbatimTranscript"
 SpaceTexts none
+SetFont "Malgun Gothic" 9
 ShowInstDetails show
 ShowUninstDetails show
 
@@ -27,18 +34,19 @@ Var Stage
 Var Backup
 Var Failure
 Var InstallMode
+Var SetupHeadingFont
+Var RuntimeChoice
 
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
-!define MUI_FINISHPAGE_RUN_TEXT "회의록 속기 실행"
-!define MUI_WELCOMEPAGE_TEXT "설치 전에 예상 용량을 확인하세요.$\r$\n$\r$\n설치 파일: 약 47 MiB$\r$\n앱 설치 후 (CPU): 약 ${CPU_INSTALL_SIZE}$\r$\n앱 설치 후 (GPU): 약 ${GPU_INSTALL_SIZE}$\r$\n$\r$\n모델은 별도이며 설치 후 약 ${MODEL_INSTALL_SIZE}를 사용합니다. 앱에서 출처를 확인하고 승인하면 다운로드합니다.$\r$\n$\r$\n설치 중에는 임시 저장 공간이 더 필요할 수 있습니다."
-!insertmacro MUI_PAGE_WELCOME
-!define MUI_PAGE_HEADER_SUBTEXT "예상 앱 설치 용량 · CPU ${CPU_INSTALL_SIZE} / GPU ${GPU_INSTALL_SIZE}"
-!define MUI_COMPONENTSPAGE_TEXT_TOP "GPU 가속을 선택하면 CUDA 실행 환경이 설치됩니다. 모델 용량은 별도입니다."
-!insertmacro MUI_PAGE_COMPONENTS
+!define MUI_BGCOLOR "${SETUP_PANEL}"
+!define MUI_TEXTCOLOR "${SETUP_TEXT}"
+!define MUI_CUSTOMFUNCTION_GUIINIT ThemeSetup
+!define MUI_INSTFILESPAGE_COLORS "${SETUP_TEXT} ${SETUP_BG}"
+Page custom SetupWelcome
+Page custom SetupOptions SetupOptionsLeave
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ThemeProgress
 !insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_PAGE_FINISH
+Page custom SetupFinish
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
@@ -49,6 +57,96 @@ SectionEnd
 
 Section /o "NVIDIA GPU 가속 (CUDA 12)" GpuFiles
 SectionEnd
+
+!macro SetupLabel TOP HEIGHT TEXT COLOR
+    ${NSD_CreateLabel} 7% ${TOP} 86% ${HEIGHT} "${TEXT}"
+    Pop $0
+    SetCtlColors $0 "${COLOR}" "${SETUP_BG}"
+!macroend
+
+Function ThemeSetup
+    SetCtlColors $HWNDPARENT "${SETUP_TEXT}" "${SETUP_PANEL}"
+    ShowWindow $mui.Header.Image ${SW_HIDE}
+    ShowWindow $mui.Branding.Background ${SW_HIDE}
+    ShowWindow $mui.Branding.Text ${SW_HIDE}
+    System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x302418, i 4)'
+    System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 36, *i 0xfaf3ed, i 4)'
+    CreateFont $SetupHeadingFont "Malgun Gothic" 17 700
+FunctionEnd
+
+Function SetupWelcome
+    !insertmacro MUI_HEADER_TEXT "회의록 속기" "Windows 11 설치"
+    nsDialogs::Create 1018
+    Pop $0
+    StrCmp $0 error 0 +2
+    Abort
+    SetCtlColors $0 "${SETUP_TEXT}" "${SETUP_BG}"
+    !insertmacro SetupLabel 10u 23u "회의록 속기 설치" "${SETUP_TEXT}"
+    SendMessage $0 ${WM_SETFONT} $SetupHeadingFont 1
+    !insertmacro SetupLabel 42u 17u "설치 파일 약 47 MiB" "${SETUP_BLUE}"
+    !insertmacro SetupLabel 62u 20u "설치 후 CPU 약 ${CPU_INSTALL_SIZE}   /   GPU 약 ${GPU_INSTALL_SIZE}" "${SETUP_TEXT}"
+    !insertmacro SetupLabel 88u 33u "음성 모델은 별도입니다. 앱에서 다운로드를 승인하면 설치 후 약 ${MODEL_INSTALL_SIZE}를 사용합니다." "${SETUP_MUTED}"
+    !insertmacro SetupLabel 125u 20u "설치 중에는 임시 저장 공간이 더 필요할 수 있습니다." "${SETUP_MUTED}"
+    nsDialogs::Show
+FunctionEnd
+
+Function SetupOptions
+    !insertmacro MUI_HEADER_TEXT "실행 환경" "CPU 또는 NVIDIA GPU 가속을 선택하세요."
+    nsDialogs::Create 1018
+    Pop $0
+    StrCmp $0 error 0 +2
+    Abort
+    SetCtlColors $0 "${SETUP_TEXT}" "${SETUP_BG}"
+    !insertmacro SetupLabel 10u 23u "처리 장치 선택" "${SETUP_TEXT}"
+    SendMessage $0 ${WM_SETFONT} $SetupHeadingFont 1
+    ${NSD_CreateDropList} 7% 43u 86% 55u ""
+    Pop $RuntimeChoice
+    ${NSD_CB_AddString} $RuntimeChoice "CPU  ·  약 ${CPU_INSTALL_SIZE}"
+    ${NSD_CB_AddString} $RuntimeChoice "NVIDIA GPU 가속 (CUDA 12)  ·  약 ${GPU_INSTALL_SIZE}"
+    SetCtlColors $RuntimeChoice "${SETUP_TEXT}" "233241"
+    SectionGetFlags ${GpuFiles} $0
+    IntOp $0 $0 & ${SF_SELECTED}
+    SendMessage $RuntimeChoice ${CB_SETCURSEL} $0 0
+    !insertmacro SetupLabel 74u 33u "선택한 Python 실행 환경은 앱 폴더 안에 설치됩니다." "${SETUP_MUTED}"
+    !insertmacro SetupLabel 112u 33u "설치가 끝난 뒤 모델 출처를 확인하고 다운로드를 승인할 수 있습니다." "${SETUP_MUTED}"
+    nsDialogs::Show
+FunctionEnd
+
+Function SetupOptionsLeave
+    SendMessage $RuntimeChoice ${CB_GETCURSEL} 0 0 $0
+    StrCmp $0 1 use_gpu
+    !insertmacro UnselectSection ${GpuFiles}
+    Return
+use_gpu:
+    !insertmacro SelectSection ${GpuFiles}
+FunctionEnd
+
+Function ThemeProgress
+    SetCtlColors $mui.InstFilesPage "${SETUP_TEXT}" "${SETUP_BG}"
+    SetCtlColors $mui.InstFilesPage.Text "${SETUP_TEXT}" "${SETUP_BG}"
+FunctionEnd
+
+Function SetupFinish
+    !insertmacro MUI_HEADER_TEXT "설치 완료" "회의록 속기를 시작할 수 있습니다."
+    nsDialogs::Create 1018
+    Pop $0
+    StrCmp $0 error 0 +2
+    Abort
+    SetCtlColors $0 "${SETUP_TEXT}" "${SETUP_BG}"
+    !insertmacro SetupLabel 10u 23u "설치가 완료되었습니다" "${SETUP_TEXT}"
+    SendMessage $0 ${WM_SETFONT} $SetupHeadingFont 1
+    !insertmacro SetupLabel 44u 30u "처음 실행할 때 모델 출처를 열어 다운로드 주소를 확인하세요." "${SETUP_MUTED}"
+    ${NSD_CreateButton} 7% 83u 58% 22u "회의록 속기 실행"
+    Pop $0
+    ${NSD_OnClick} $0 StartInstalledApp
+    nsDialogs::Show
+FunctionEnd
+
+Function StartInstalledApp
+    Pop $0
+    Call LaunchApp
+    SendMessage $HWNDPARENT ${WM_COMMAND} 1 0
+FunctionEnd
 
 Section "-Install"
     SetShellVarContext current

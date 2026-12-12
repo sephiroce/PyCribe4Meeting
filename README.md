@@ -6,7 +6,7 @@ Windows 11에서 PC의 시스템 소리나 선택한 마이크의 한국어 음�
 
 1. **Windows 11 x64**와 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12 계열을 지원하는 NVIDIA 드라이버를 준비합니다. [ONNX Runtime CUDA 요구사항](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 2. [GitHub Releases](https://github.com/sephiroce/verbatim_transcript/releases/latest)에서 `VerbatimTranscript-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
-3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. Python이 포함되어 있으며 설치 중에 추론에 필요한 Python 패키지를 받습니다. NVIDIA 드라이버가 있으면 **NVIDIA GPU 가속**을 선택할 수 있습니다. 이 옵션을 끄면 CPU 패키지가 설치됩니다.
+3. `VerbatimTranscript-Setup-x64.exe`를 실행합니다. 설치 화면에서 예상 용량을 확인하고 **CPU** 또는 **NVIDIA GPU 가속**을 선택합니다. Python이 포함되어 있으며 설치 중에 선택한 실행 환경에 필요한 패키지를 받습니다.
 4. 시작 메뉴에서 **회의록 속기**를 열고 **모델 출처**에서 배포처와 실제 파일 주소를 검토합니다. 다운로드를 승인하면 기본 모델 파일 6개를 받고 SHA-256을 검증합니다.
 
 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
@@ -15,7 +15,7 @@ Windows 11에서 PC의 시스템 소리나 선택한 마이크의 한국어 음�
 
 ### 예상 용량
 
-설치 마법사 첫 화면과 구성 요소 선택 화면에서 앱 용량을 볼 수 있습니다.
+설치 마법사 첫 화면과 실행 환경 선택 화면에서 앱 용량을 볼 수 있습니다.
 
 | 항목 | 다운로드 | 설치 후 디스크 사용량 |
 | --- | --- | --- |
@@ -44,17 +44,12 @@ Korean Zipformer는 Hugging Face에서, Pyannote와 CAM++는 GitHub에서 받습
 
 ## Windows에서 자막 띄우기
 
-1. 왼쪽 설정 패널의 **입력**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크를 쓰는 경우 장치도 선택합니다. 목록에 장치가 없으면 **장치 새로 고침**을 누릅니다.
-2. **시작**을 누르면 오른쪽 전사 창에 발화가 실시간으로 나타나고 왼쪽 패널의 화자별 누적 발언 시간이 갱신됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
-3. **중지** 후 **전사 편집**에서 문장을 수정하고 **적용**을 누른 뒤 **TXT 저장**을 선택합니다. TXT는 교정한 본문과 화자별 발언 시간 합계를 저장합니다. 시간 합계는 음성 분석 결과로 집계합니다.
+1. 상단 **입력**에서 **시스템 소리**, **마이크**, 또는 **시스템 소리 + 마이크**를 선택합니다. 마이크를 쓰는 경우 장치도 선택합니다. 목록에 장치가 없으면 **장치 새로 고침**을 누릅니다. **화자 수**는 **자동** 또는 최대 인원을 선택합니다. 자동은 설정 파일의 기본 상한 내에서 실시간으로 화자를 추정합니다.
+2. **시작**을 누르면 중앙에 화자별 전사 카드가 나타납니다. 발화가 끝나면 카드에 세션 시작 기준 시작·종료 시간이 표시됩니다. 하단에는 입력 파형, 화자별 발언 구간, 누적 시간이 표시됩니다. **항상 위**로 창 고정을 설정할 수 있습니다.
+3. 전사 중 **화자 이름**을 누르면 이미 감지한 화자의 표시 이름을 바꿀 수 있습니다. 변경한 이름은 앞서 나온 발화와 이후 발화, 하단 구간, TXT에 반영됩니다.
+4. **중지** 후 **전사 편집**에서 문장을 수정하고 **적용**을 누른 뒤 **TXT 저장**을 선택합니다. TXT에는 본문과 화자별 발언 시간 합계가 포함됩니다.
 
-```text
-[화자A 00:00 - 00:04] 오늘 회의를 시작하겠습니다.
-[화자B 00:04 - 00:08] 첫 번째 안건은 무엇인가요? (겹침 가능)
-[화자C 발성중] 첫 번째 안건은
-```
-
-전사 창의 시간은 세션 시작부터 잰 시각입니다. `겹침 가능`은 발화 구간 감지 모델이 두 개 이상의 목소리 활동을 감지한 경우에 표시합니다.
+상단의 **회의 자료** 영역은 준비 중입니다.
 
 Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공유 모드 루프백으로 수집합니다. 기본 장치를 바꾸거나 앱을 서로 다른 장치로 보내도 같은 세션에서 처리하도록 구성했습니다. 보호된 재생이나 독점 모드 스트림의 캡처 범위는 Windows와 드라이버의 제약을 따릅니다. [Microsoft WASAPI 루프백 문서](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording)
 
@@ -83,7 +78,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
 ```
 
-- 왼쪽 설정 패널과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
+- 하단 발언 구간 패널과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
 - `--check-install`은 모델 없이 추론 런타임을 점검합니다. 기본 모델 파일의 무결성은 `scripts/download.py --check`에서 별도로 확인합니다.
 - `configs/default.json`의 `segmentation_device`와 `embedding_device`는 각각 `auto`, `cuda`, `cpu`를 지원합니다. `--config <경로>`로 설정 파일을 선택할 수 있으며 모델 상대 경로는 프로젝트 루트 기준입니다.
 - `--benchmark`는 처리 시간과 RTF, CPU 및 메모리 사용량, 캡처 유실 추정값, 모델별 실행 장치, 화자별 발언 시간을 JSON으로 저장합니다. Windows 드라이버가 앱별 VRAM을 제공하면 최대 관측치도 기록합니다.

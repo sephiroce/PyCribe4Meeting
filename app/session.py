@@ -6,6 +6,8 @@ from tempfile import NamedTemporaryFile
 from threading import Event
 import time
 
+import numpy as np
+
 from app.audio import BLOCK, LiveAudio, load_wav
 from app.models import RATE, Settings
 from app.pipeline import TranscriptEvent, Transcription
@@ -18,6 +20,8 @@ class Transcript:
         self.saved_count = 0
         self.speaker_seconds: dict[str, float] = {}
         self.saved_speaker_seconds: dict[str, float] = {}
+        self.speaker_names: dict[str, str] = {}
+        self.saved_speaker_names: dict[str, str] = {}
         self.edited_text: str | None = None
         self.saved_edited_text: str | None = None
 
@@ -25,6 +29,7 @@ class Transcript:
     def has_unsaved(self) -> bool:
         return (len(self.final) > self.saved_count
                 or self.speaker_seconds != self.saved_speaker_seconds
+                or self.speaker_names != self.saved_speaker_names
                 or self.edited_text != self.saved_edited_text)
 
     def update(self, event: TranscriptEvent) -> None:
@@ -39,7 +44,11 @@ class Transcript:
         if self.edited_text is not None:
             return self.edited_text
         ordered = sorted(self.final, key=lambda item: item.start)
-        return "".join(f"{item.speaker}: {item.text}\n" for item in ordered)
+        return "".join(f"{self.speaker_label(item.speaker)}: {item.text}\n" for item in ordered)
+
+    def speaker_label(self, speaker: str) -> str:
+        name = self.speaker_names.get(speaker)
+        return f"{speaker} · {name}" if name else speaker
 
     def save(self, path: Path) -> None:
         temporary = None
@@ -49,7 +58,7 @@ class Transcript:
                 file.write(self.text())
                 if self.speaker_seconds:
                     file.write("\n화자별 발언 시간\n")
-                    file.writelines(f"{speaker}: {format_duration(value)}\n"
+                    file.writelines(f"{self.speaker_label(speaker)}: {format_duration(value)}\n"
                                     for speaker, value in self.speaker_seconds.items())
             temporary.replace(path)
         finally:
@@ -57,6 +66,7 @@ class Transcript:
                 temporary.unlink(missing_ok=True)
         self.saved_count = len(self.final)
         self.saved_speaker_seconds = self.speaker_seconds.copy()
+        self.saved_speaker_names = self.speaker_names.copy()
         self.saved_edited_text = self.edited_text
 
 
@@ -112,7 +122,7 @@ def gpu_metrics() -> tuple[int | None, float | None]:
 
 def run_session(settings: Settings, stop: Event, emit, report, metrics,
                 *, wav: Path | None = None, microphone: str | None = None,
-                include_system: bool = True) -> Metrics:
+                include_system: bool = True, audio_level=None) -> Metrics:
     import psutil
 
     report("모델 불러오는 중…")
@@ -132,6 +142,7 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
     started = time.perf_counter()
     update_at = started + 1.0
     audio_frames = 0
+    capture_frames = 0
     inference, peak_rss = 0.0, 0.0
     peak_vram = None
 
@@ -156,9 +167,13 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
             start = time.perf_counter()
             if isinstance(block, int):
                 pipeline.skip_gap(block)
+                capture_frames += block
             else:
                 pipeline.push(block)
                 audio_frames += len(block)
+                if audio_level is not None and len(block):
+                    audio_level(capture_frames, float(np.abs(block).max()))
+                capture_frames += len(block)
             inference += time.perf_counter() - start
             if time.perf_counter() >= update_at:
                 metrics(snapshot())
