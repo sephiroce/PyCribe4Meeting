@@ -156,7 +156,7 @@ def test_caption_format_handles_active_speech_without_text_and_long_sessions():
     )
 
 
-def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line(monkeypatch):
+def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line(monkeypatch, tmp_path):
     pytest.importorskip("tkinter")
     from app import ui
     from app.pipeline import LoadedModels
@@ -173,8 +173,9 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
     inputs = []
     next_speaker = Event()
 
-    def reload_recognizer(settings):
-        changes.append(settings.adaptation_text)
+    def reload_recognizer(settings, report):
+        changes.append((settings.adaptation_text, settings.lm_weight))
+        report("Zipformer 2-gram 적용")
         return adapted
 
     def run(settings, stop, emit, *_args, models, **_kwargs):
@@ -202,7 +203,26 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         assert controls["시작"].instate(["disabled"])
         controls["모델 로딩"].invoke()
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
-        assert changes == [corpus]
+        assert changes == [(corpus, 0.15)]
+
+        input_file = tmp_path / "용어.json"
+        input_file.write_text(corpus, encoding="utf-8-sig")
+        monkeypatch.setattr(ui.filedialog, "askopenfilename", lambda **_: str(input_file))
+        controls["예상 용어 입력"].invoke()
+        dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+        buttons = {w.cget("text"): w for w in widgets(dialog) if isinstance(w, ui.ttk.Button)}
+        editor = next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text))
+        editor.delete("1.0", "end")
+        buttons["TXT·JSON 파일 불러오기"].invoke()
+        assert editor.get("1.0", "end-1c") == corpus
+        weight = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Spinbox))
+        weight.delete(0, "end")
+        weight.insert(0, "0.35")
+        buttons["적용"].invoke()
+        assert controls["시작"].instate(["disabled"])
+        controls["모델 로딩"].invoke()
+        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
+        assert changes[-1] == (corpus, 0.35)
 
         controls["시작"].invoke()
         wait_until(root, lambda: "할 거야?" in caption.get("1.0", "end"))

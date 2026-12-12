@@ -13,7 +13,7 @@ from app import APP_NAME, ui_theme as theme
 from app.audio import default_microphone_id, list_devices
 from app.capture_buffer import CapturePause
 from app.docking import DockPanels
-from app.language_model import corpus_lines
+from app.language_model import corpus_lines, read_corpus_file
 from app.models import ASR_MODEL_KEYS, RATE, load_recognizer
 from app.pipeline import LoadedModels, TranscriptEvent, load_models
 from app.session import Transcript, run_session
@@ -207,15 +207,15 @@ def caption_heading(event: TranscriptEvent, transcript: Transcript) -> str:
     return f"{speaker}   {timing}"
 
 
-def edit_adaptation_text(root, current: str, apply) -> None:
+def edit_adaptation_text(root, current: str, weight: float, apply) -> None:
     dialog = tk.Toplevel(root)
     dialog.title("예상 용어 입력")
     dialog.transient(root)
-    dialog.geometry("650x410")
-    dialog.minsize(470, 300)
+    dialog.geometry("650x440")
+    dialog.minsize(470, 360)
     frame = ttk.Frame(dialog, padding=14)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="회의에서 나올 용어나 문장을 일반 텍스트 또는 JSON으로 붙여넣으세요.",
+    ttk.Label(frame, text="회의에서 나올 용어나 문장을 입력하거나 UTF-8 TXT·JSON 파일을 불러오세요.",
               wraplength=580).pack(anchor="w")
     ttk.Label(frame, text='JSON 예시  ["팀 이름", "회의에서 자주 나올 문장"]',
               style="Muted.TLabel").pack(anchor="w", pady=(4, 8))
@@ -229,6 +229,25 @@ def edit_adaptation_text(root, current: str, apply) -> None:
     editor.insert("1.0", current)
     scroll.configure(command=editor.yview)
 
+    def import_file():
+        selected = filedialog.askopenfilename(title="예상 용어 파일 불러오기", parent=dialog,
+                                               filetypes=[("텍스트 파일", "*.txt"), ("JSON 파일", "*.json")])
+        if selected:
+            try:
+                text = read_corpus_file(Path(selected))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("예상 용어 파일 오류", str(exc), parent=dialog)
+                return
+            editor.delete("1.0", "end")
+            editor.insert("1.0", text)
+
+    options = ttk.Frame(frame, padding=(0, 8, 0, 0))
+    options.pack(fill="x")
+    ttk.Button(options, text="TXT·JSON 파일 불러오기", command=import_file).pack(side="left")
+    weight_value = tk.StringVar(value=str(weight))
+    ttk.Spinbox(options, from_=0, to=1, increment=0.05, textvariable=weight_value, width=7).pack(side="right")
+    ttk.Label(options, text="LM 가중치 (0~1)").pack(side="right", padx=8)
+
     def confirm():
         text = editor.get("1.0", "end-1c").strip()
         try:
@@ -236,7 +255,14 @@ def edit_adaptation_text(root, current: str, apply) -> None:
         except ValueError as exc:
             messagebox.showerror("예상 용어 입력 오류", str(exc), parent=dialog)
             return
-        apply(text)
+        try:
+            value = float(weight_value.get())
+        except ValueError:
+            value = -1
+        if not 0 <= value <= 1:
+            messagebox.showerror("가중치 입력 오류", "LM 가중치는 0~1 사이 숫자를 입력하세요.", parent=dialog)
+            return
+        apply(text, value)
         dialog.destroy()
 
     buttons = ttk.Frame(frame, padding=(0, 8, 0, 0))
@@ -301,7 +327,7 @@ def configure_window(root: tk.Tk, settings) -> None:
     ttk.Label(materials, textvariable=corpus_status, style="Muted.TLabel").pack(anchor="w", padx=12, pady=(8, 5))
     ttk.Button(materials, text="자료 첨부", state="disabled").pack(fill="x", padx=12, pady=(0, 3))
     adaptation_button = ttk.Button(materials, text="예상 용어 입력", command=lambda: edit_adaptation_text(
-        root, adaptation_text, set_adaptation_text))
+        root, *adaptation, set_adaptation_text))
     adaptation_button.pack(fill="x", padx=12, pady=(0, 3))
     usage = tk.StringVar()
 
@@ -345,8 +371,8 @@ def configure_window(root: tk.Tk, settings) -> None:
     loading_models = False
     model_files_ready = False
     loaded_models: LoadedModels | None = None
-    adaptation_text = settings.adaptation_text
-    loaded_corpus: str | None = None
+    adaptation = (settings.adaptation_text.strip(), settings.lm_weight)
+    loaded_adaptation: tuple[str, float] | None = None
     closing = False
     detected_speakers = set()
     elapsed = 0
@@ -456,7 +482,7 @@ def configure_window(root: tk.Tk, settings) -> None:
             status.set("대기 중인 오디오를 처리하고 있습니다…")
             return
         models = loaded_models
-        if models is None or loaded_corpus != adaptation_text:
+        if models is None or loaded_adaptation != adaptation:
             return
         mode = input_box.current()
         if not confirm_save(new_session=True):
@@ -517,43 +543,53 @@ def configure_window(root: tk.Tk, settings) -> None:
 
     def update_model_controls():
         idle = not (running or model_task_active or loading_models)
-        needs_load = loaded_models is None or loaded_corpus != adaptation_text
+        needs_load = loaded_models is None or loaded_adaptation != adaptation
         if not running:
             start.configure(state="normal" if idle and not needs_load else "disabled")
         load_button.configure(state="normal" if idle and model_files_ready and needs_load else "disabled")
         source_button.configure(state="normal" if idle else "disabled")
         adaptation_button.configure(state="normal" if idle else "disabled")
 
-    def set_adaptation_text(text: str):
-        nonlocal adaptation_text
-        if text == adaptation_text:
+    def set_adaptation_text(text: str, weight: float):
+        nonlocal adaptation
+        updated = (text, weight)
+        if updated == adaptation:
             return
-        adaptation_text = text
-        corpus_status.set("텍스트 입력됨" if text else "예상 용어 미입력")
-        if model_files_ready and (loaded_models is None or loaded_corpus != text):
-            status.set("모델 로딩을 눌러 예상 용어 설정을 적용하세요")
+        adaptation = updated
+        corpus_status.set(f"텍스트 입력됨 · 가중치 {weight:g}" if text else "예상 용어 미입력")
+        if model_files_ready:
+            status.set("모델 로딩 완료 · 시작을 누르세요" if loaded_adaptation == updated else
+                       "모델 로딩을 눌러 예상 용어 설정을 적용하세요")
         update_model_controls()
 
     def begin_model_load():
         nonlocal loading_models
         loading_models = True
-        requested_settings = replace(settings, adaptation_text=adaptation_text)
+        requested = adaptation
+        requested_settings = replace(settings, adaptation_text=requested[0], lm_weight=requested[1])
         previous_models = loaded_models
         update_model_controls()
         status.set("모델 불러오는 중…")
 
         def work():
+            message = ""
+
+            def report(text):
+                nonlocal message
+                message = text
+                events.put(("status", text))
+
             try:
                 if previous_models is None:
-                    models = load_models(requested_settings, lambda msg: events.put(("status", msg)))
+                    models = load_models(requested_settings, report)
                 else:
-                    events.put(("status", "Zipformer 언어 모델 설정을 적용하는 중…"))
+                    report("Zipformer 언어 모델 설정을 적용하는 중…")
                     requested_settings.check_files(verify_checksum=True, keys=ASR_MODEL_KEYS)
-                    models = replace(previous_models, recognizer=load_recognizer(requested_settings))
+                    models = replace(previous_models, recognizer=load_recognizer(requested_settings, report))
             except Exception as exc:
-                events.put(("loaded", (None, str(exc))))
+                events.put(("loaded", (None, str(exc), requested, message)))
             else:
-                events.put(("loaded", (models, None)))
+                events.put(("loaded", (models, None, requested, message)))
 
         Thread(target=work, name="ModelLoad", daemon=True).start()
 
@@ -690,7 +726,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         editor.focus_set()
 
     def poll():
-        nonlocal running, closing, loading_models, loaded_models, loaded_corpus, elapsed, paused, poll_id
+        nonlocal running, closing, loading_models, loaded_models, loaded_adaptation, elapsed, paused, poll_id
         poll_id = None
         changed = False
         while True:
@@ -740,16 +776,16 @@ def configure_window(root: tk.Tk, settings) -> None:
                 edit_button.configure(state="normal" if transcript.final else "disabled")
                 changed = True
             elif kind == "loaded":
-                models, error = item
+                models, error, requested, message = item
                 loading_models = False
                 if error is not None:
                     check_model_files()
                     status.set(f"모델 로딩 오류 · {error}")
                 else:
                     loaded_models = models
-                    loaded_corpus = adaptation_text
-                    if adaptation_text.strip() and settings.lm_weight:
-                        status.set("Zipformer N-gram 적용 완료 · 시작을 누르세요")
+                    loaded_adaptation = requested
+                    if requested[0] and requested[1] and message:
+                        status.set(f"{message} · 시작을 누르세요")
                     else:
                         status.set("모델 로딩 완료 · 시작을 누르세요")
                 update_model_controls()

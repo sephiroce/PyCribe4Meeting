@@ -161,7 +161,7 @@ class CamEmbedding(OnnxModel):
         return vector / norm if np.isfinite(norm) and norm > 0 else None
 
 
-def load_recognizer(settings: Settings):
+def load_recognizer(settings: Settings, report=lambda _: None):
     import sherpa_onnx
 
     paths = {name: str(settings.models[name]) for name in ASR_MODEL_KEYS}
@@ -174,11 +174,17 @@ def load_recognizer(settings: Settings):
         return sherpa_onnx.OnlineRecognizer.from_transducer(**paths, **options, decoding_method="greedy_search")
 
     from app.language_model import build_adapted_models
+    from scripts.download import BPE_PATH, CHECKSUMS, ROOT as MODEL_ROOT, matches
+
+    tokenizer = settings.models["tokens"].with_name("bpe.model")
+    if tokenizer == MODEL_ROOT / BPE_PATH and tokenizer.exists() and not matches(tokenizer, CHECKSUMS[BPE_PATH]):
+        raise ValueError(f"토크나이저 SHA-256 불일치: {tokenizer}. ‘모델 출처’에서 확인하세요.")
 
     with TemporaryDirectory(prefix="pycribe-lm-") as temporary:
         decoder, joiner = build_adapted_models(
             settings.models["decoder"], settings.models["joiner"], settings.models["tokens"],
             settings.adaptation_text, settings.lm_weight, Path(temporary),
+            tokenizer_path=tokenizer if tokenizer.is_file() else None, report=report,
         )
         paths.update(decoder=str(decoder), joiner=str(joiner))
         return sherpa_onnx.OnlineRecognizer.from_transducer(

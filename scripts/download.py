@@ -16,6 +16,7 @@ RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 ZIPFORMER_PAGE = "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16"
 ZIPFORMER = f"{ZIPFORMER_PAGE}/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff"
 SEGMENTATION_PATH = "pyannote/model.int8.onnx"
+BPE_PATH = "zipformer/bpe.model"
 FILES = {
     **{
         "zipformer/" + name: f"{ZIPFORMER}/{name}"
@@ -26,6 +27,7 @@ FILES = {
             "tokens.txt",
         )
     },
+    BPE_PATH: f"{ZIPFORMER}/bpe.model",
     "campplus.onnx": (
         f"{RELEASE}/speaker-recongition-models/"
         "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
@@ -57,7 +59,7 @@ MODELS = {
     "zipformer": ModelDownload(
         "Korean Zipformer", ZIPFORMER_PAGE,
         tuple(file for file in FILES if file.startswith("zipformer/")),
-        "다운로드 약 134.4 MiB · 설치 후 약 134.4 MiB",
+        "다운로드 약 134.7 MiB · 설치 후 약 134.7 MiB",
     ),
     "pyannote": ModelDownload(
         "Pyannote Segmentation 3.0 INT8",
@@ -81,6 +83,7 @@ CHECKSUMS = {
     "zipformer/decoder-epoch-99-avg-1.onnx": "b29cfb4575141e50a30a22b2c4579934f3d4f45b83c9c8c08c3aef5a3fa7abfc",
     "zipformer/joiner-epoch-99-avg-1.int8.onnx": "128b80a66a1f718488af8560f9d15895109b99ff3e573f0a0130e03774ef1ced",
     "zipformer/tokens.txt": "016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668",
+    BPE_PATH: "1491bc92c47dfda4225f5b8930fba3cfa34c3b1ccd25e7d96c630a262f3e918d",
     "campplus.onnx": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25",
     "pyannote/model.int8.onnx": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
 }

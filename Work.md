@@ -137,7 +137,7 @@ Shared Zipformer Recognizer
 
 동일 화자의 서로 멀리 떨어진 발화를 무조건 이어 붙이지 않고 Endpoint 및 발화 경계를 고려하여 Stream State를 관리한다.
 
-회의 용어나 예문을 일반 텍스트 또는 JSON에서 읽어 Zipformer 토큰 2-gram을 로컬에서 구성한다. 회의 용어가 입력되면 스트리밍 빔 검색이 후보를 선택하기 전에 ONNX Joiner의 음성 인식 로그잇에 N-gram 로그 점수를 가중합한다. 가중치 기본값은 `0.15`다.
+회의 용어나 예문을 일반 텍스트 또는 JSON에서 읽어 Zipformer 토큰 2-gram을 로컬에서 구성한다. 공식 SentencePiece 토크나이저가 있으면 해당 서브워드 분절을 사용한다. 스트리밍 빔 검색이 후보를 선택하기 전에 ONNX Joiner의 음성 인식 로그잇에 N-gram 로그 우도비를 가중합한다. 텍스트 토큰의 확률 질량은 그대로 유지하며 `<unk>`와 blank의 확률은 보존한다. 가중치 기본값은 `0.15`이며 GUI에서 조절할 수 있다.
 
 ### Alternative ASR
 

@@ -27,13 +27,13 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 | Windows 설치 EXE | 약 48 MiB | — |
 | 앱 및 실행 환경 · CPU 옵션 | 추가 약 100 MiB | 약 480 MiB |
 | 앱 및 실행 환경 · NVIDIA GPU 옵션 | 추가 약 1.9 GiB | 약 3.2 GiB |
-| 별도 승인 모델 6개 | 약 168 MiB | 약 163 MiB |
+| 별도 승인 모델 파일 7개 | 약 168 MiB | 약 163 MiB |
 
 CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패키지 버전에 따라 실제 크기가 달라질 수 있으며, 설치 중에는 임시 공간이 추가로 필요합니다.
 
 ## 모델 다운로드 승인
 
-**모델 출처** 창에서 모델을 선택하면 저장 위치, 용량, 배포 페이지와 실제 파일 주소가 표시됩니다. **선택 모델 다운로드**를 누르고 승인하면 창을 연 채 현재 파일과 받은 용량을 진행 막대로 확인할 수 있습니다. Korean Zipformer는 인식에 필요한 파일 4개를 한 모델로 받습니다. 각 파일의 SHA-256을 검증하며 이미 검증된 파일은 건너뜁니다. **모델 파일 확인**은 선택한 모델의 파일과 SHA-256을 로컬에서 검사합니다. **모델 로딩**도 기본 모델 파일의 SHA-256을 확인합니다.
+**모델 출처** 창에서 모델을 선택하면 저장 위치, 용량, 배포 페이지와 실제 파일 주소가 표시됩니다. **선택 모델 다운로드**를 누르고 승인하면 창을 연 채 현재 파일과 받은 용량을 진행 막대로 확인할 수 있습니다. Korean Zipformer를 선택하면 전사 파일 4개와 언어 모델용 공식 SentencePiece 토크나이저 `bpe.model`을 받습니다. 각 파일의 SHA-256을 검증하며 이미 검증된 파일은 건너뜁니다. **모델 파일 확인**은 선택한 모델의 파일과 SHA-256을 로컬에서 검사합니다. **모델 로딩**도 기본 모델 파일의 SHA-256을 확인합니다.
 
 명령줄을 쓸 때는 먼저 주소 목록을 확인합니다. 아래 명령은 설치 경로에서 실행하며, 소스 체크아웃에서는 `.\python\python.exe` 대신 `.\.venv\Scripts\python.exe`를 사용합니다.
 
@@ -68,7 +68,7 @@ Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공�
 
 ## 회의 용어로 전사 보정하기
 
-**회의 자료 → 예상 용어 입력**에 회의에서 나올 이름·용어·예문을 한 줄씩 붙여넣습니다. JSON 문자열 배열이나 문자열을 담은 객체도 사용할 수 있습니다.
+**회의 자료 → 예상 용어 입력**에서 회의에 나올 이름·용어·예문을 직접 쓰거나 **TXT·JSON 파일 불러오기**로 엽니다. 파일 인코딩은 UTF-8이며 JSON 문자열, 문자열 배열이나 문자열을 담은 객체를 지원합니다.
 
 ```json
 {
@@ -77,7 +77,11 @@ Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공�
 }
 ```
 
-**적용 → 모델 로딩 → 시작** 순서로 실행합니다. 앱은 입력한 텍스트에서 Zipformer 토큰 단위의 2-gram을 로컬에서 만들고, 빔 검색으로 후보를 고르기 전에 언어 모델 로그 점수를 음성 인식 로그잇에 가중합합니다. 기본 가중치는 `0.15`이며, `configs/default.json`의 `lm_weight`에서 조정할 수 있습니다. 입력을 비우고 다시 로딩하면 기본 인식으로 돌아갑니다.
+**LM 가중치**는 `0`부터 `1`까지이며 기본값은 `0.15`입니다. 설정한 뒤 **적용 → 모델 로딩 → 시작** 순서로 실행합니다. `0` 또는 빈 입력은 기본 인식을 사용합니다. 명령줄에서는 `--lm-text`와 `--lm-weight`를 사용하거나 `configs/default.json`에서 기본 가중치인 `lm_weight`를 조정합니다.
+
+앱은 Python과 NumPy로 입력 텍스트의 Zipformer 서브워드 출현 빈도와 2-gram을 계산합니다. Zipformer의 공식 `bpe.model`을 설치한 경우 SentencePiece로 토큰화합니다. 이전 설치에서는 `tokens.txt`로 분절하며 **모델 출처 → Korean Zipformer**에서 승인하면 토크나이저를 추가할 수 있습니다.
+
+보정은 Sherpa 빔 검색의 후보 선택 전에 수행합니다. 음성 인식 로그 점수에 `가중치 × 2-gram 로그 우도비`를 더하고, 텍스트 토큰의 확률 합이 원래와 같도록 정규화합니다. 따라서 blank와 `<unk>`의 확률은 음성 모델 값 그대로 유지됩니다. 회의 자료에 없는 기존 토큰은 음성 점수로 계속 경쟁하며, Zipformer 어휘로 분절할 수 없는 단어는 학습에서 제외합니다.
 
 ## 소스에서 설치 및 실행
 
@@ -103,7 +107,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 .\.venv\Scripts\python.exe -I scripts\launch.py --record .\meeting.wav --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --mic '<마이크 ID>' --mic-only --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
-.\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --lm-text .\meeting-context.json --output .\sample.txt
+.\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --lm-text .\meeting-context.json --lm-weight 0.15 --output .\sample.txt
 ```
 
 - 하단 발언 구간 패널과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
@@ -127,7 +131,7 @@ Zipformer는 CPU에서 실행합니다. Pyannote와 CAM++는 기본으로 CUDA�
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install numpy scipy onnx pytest
+.venv/bin/python -m pip install numpy scipy onnx sentencepiece pytest
 .venv/bin/python -m pytest -q
 ```
 

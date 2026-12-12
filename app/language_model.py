@@ -7,18 +7,26 @@ import unicodedata
 import numpy as np
 
 
-def corpus_lines(text: str) -> list[str]:
+def read_corpus_file(path: Path) -> str:
+    text = path.read_text(encoding="utf-8-sig")
+    corpus_lines(text, strict_json=path.suffix.lower() == ".json")
+    return text
+
+
+def corpus_lines(text: str, *, strict_json: bool = False) -> list[str]:
     text = text.strip().lstrip("\ufeff").lstrip()
     plain_lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not text.startswith(("{", "[")):
+    if not strict_json and not text.startswith(("{", "[", '"')):
         return plain_lines
     try:
         values = [json.loads(text)]
     except ValueError as exc:
         # Plain notes can start with a bracketed heading such as [회의 안건].
-        heading = plain_lines[0]
-        if heading.startswith("[") and heading.endswith("]") and heading[1:-1].lstrip()[:1].isalpha():
-            return plain_lines
+        if not strict_json:
+            heading = plain_lines[0]
+            if text.startswith('"') or (heading.startswith("[") and heading.endswith("]")
+                                        and heading[1:-1].lstrip()[:1].isalpha()):
+                return plain_lines
         raise ValueError(f"JSON 형식을 확인하세요 · {exc}") from exc
     lines = []
     while values:
@@ -60,7 +68,8 @@ def encode_pieces(line: str, pieces: dict[str, int], max_piece: int) -> list[int
     return tokens
 
 
-def bigram_scores(tokens_path: Path, text: str, vocab_size: int, weight: float):
+def bigram_scores(tokens_path: Path, text: str, vocab_size: int, weight: float,
+                  *, tokenizer_path: Path | None = None, report=lambda _: None):
     vocabulary = {}
     for line in tokens_path.read_text(encoding="utf-8-sig").splitlines():
         if line.strip():
@@ -72,50 +81,73 @@ def bigram_scores(tokens_path: Path, text: str, vocab_size: int, weight: float):
         raise ValueError("언어 모델에는 Zipformer와 일치하는 tokens.txt가 필요합니다.")
     pieces = {piece: index for piece, index in vocabulary.items() if index >= 3}
     max_piece = max(map(len, pieces))
+
+    def encode(word):
+        return encode_pieces(word, pieces, max_piece)
+
+    tokenizer_name = "tokens.txt 분절"
+    if tokenizer_path is not None:
+        from sentencepiece import SentencePieceProcessor
+
+        tokenizer = SentencePieceProcessor(model_proto=tokenizer_path.read_bytes())
+        # Map by piece because SentencePiece and Sherpa special IDs can differ.
+        token_ids = [pieces.get(tokenizer.id_to_piece(i), 2) for i in range(tokenizer.vocab_size())]
+
+        def encode(word):
+            return [token_ids[i] for i in tokenizer.encode(word, out_type=int)]
+
+        tokenizer_name = "공식 SentencePiece"
+
     unigram = np.ones(vocab_size, dtype=np.float64)
     unigram[:3] = 0
     bigrams = defaultdict(Counter)
     seen = 0
+    skipped = 0
     for line in corpus_lines(text):
         previous = 0
-        for token in encode_pieces(line, pieces, max_piece):
-            if token == 2:
-                previous = 0
+        for word in line.split():
+            tokens = encode(word)
+            if not tokens or 2 in tokens:
+                previous = None
+                skipped += 1
                 continue
-            unigram[token] += 1
-            bigrams[previous][token] += 1
-            previous = token
-            seen += 1
+            for token in tokens:
+                unigram[token] += 1
+                if previous is not None:
+                    bigrams[previous][token] += 1
+                previous = token
+                seen += 1
     if not seen:
-        raise ValueError("입력한 텍스트에서 Zipformer 토큰을 찾지 못했습니다.")
+        raise ValueError("Zipformer 토큰으로 표현할 수 있는 용어나 문장을 입력하세요.")
 
     unigram /= unigram.sum()
     base = np.zeros(vocab_size, dtype=np.float32)
-    base[3:] = weight * np.log(unigram[3:] * (vocab_size - 3))
-    mask = np.ones(vocab_size, dtype=np.float32)
-    mask[:3] = 0
-    width = min(32, max(map(len, bigrams.values())))
+    # A token absent from the meeting text receives zero bias, never an UNK score.
+    base[3:] = weight * np.maximum(0, np.log(unigram[3:] * (vocab_size - 3)))
+    width = min(32, max(map(len, bigrams.values()), default=1))
     indices = np.tile(np.arange(width, dtype=np.int64), (vocab_size, 1))
     updates = np.zeros(indices.shape, dtype=np.float32)
-    offsets = np.zeros((vocab_size, 1), dtype=np.float32)
     backoff = 32
     for previous, followers in bigrams.items():
         pairs = followers.most_common(width)
         used = {token for token, _ in pairs}
         fillers = (token for token in range(vocab_size) if token not in used)
-        offsets[previous, 0] = weight * np.log(backoff / (backoff + sum(count for _, count in pairs)))
         for slot in range(width):
             if slot < len(pairs):
                 token, count = pairs[slot]
                 indices[previous, slot] = token
+                # Log probability ratio to the smoothed backoff score in this context.
                 updates[previous, slot] = weight * np.log1p(count / (backoff * unigram[token]))
             else:
                 indices[previous, slot] = next(fillers)
-    return base, mask, offsets, indices, updates
+    skipped_message = f" · 분절할 수 없는 단어 {skipped}개 제외" if skipped else ""
+    report(f"Zipformer 2-gram 적용 · {tokenizer_name}{skipped_message}")
+    return base, indices, updates
 
 
 def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Path, text: str,
-                         weight: float, output: Path) -> tuple[Path, Path]:
+                         weight: float, output: Path, *, tokenizer_path: Path | None = None,
+                         report=lambda _: None) -> tuple[Path, Path]:
     import onnx
     from onnx import TensorProto, helper, numpy_helper
 
@@ -126,10 +158,12 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
     joiner_out = joiner.graph.output[0]
     width = joiner_in.type.tensor_type.shape.dim[1].dim_value
     vocab_size = joiner_out.type.tensor_type.shape.dim[1].dim_value
+    decoder_opset, joiner_opset = (next(op.version for op in model.opset_import if not op.domain)
+                                  for model in (decoder, joiner))
     if (width <= 0 or vocab_size <= 3 or width != decoder_out.type.tensor_type.shape.dim[1].dim_value
-            or min(next(op.version for op in model.opset_import if not op.domain) for model in (decoder, joiner)) < 11):
+            or min(decoder_opset, joiner_opset) < 11):
         raise ValueError("언어 모델을 적용할 수 있는 Zipformer ONNX 형식이 필요합니다.")
-    scores = bigram_scores(tokens_path, text, vocab_size, weight)
+    scores = bigram_scores(tokens_path, text, vocab_size, weight, tokenizer_path=tokenizer_path, report=report)
 
     def initializer(graph, name, value):
         graph.initializer.append(numpy_helper.from_array(np.asarray(value), name))
@@ -149,29 +183,39 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
     original_input, original_logits = joiner_in.name, joiner_out.name
     joiner_in.name = "meeting_decoder_in"
     joiner_in.type.tensor_type.shape.dim[1].dim_value = width + 1
-    for name, value in zip(("meeting_base", "meeting_mask", "meeting_offsets", "meeting_indices", "meeting_updates"), scores):
+    for name, value in zip(("meeting_base", "meeting_indices", "meeting_updates"), scores):
         initializer(jgraph, name, value)
     for name, value in (
         ("meeting_zero", [0]), ("meeting_width", [width]), ("meeting_axis", [1]),
         ("meeting_piece_column", width), ("meeting_low", 0), ("meeting_high", vocab_size - 1),
+        ("meeting_words_begin", [3]), ("meeting_vocab_end", [vocab_size]),
     ):
         initializer(jgraph, name, np.array(value, dtype=np.int64))
     jgraph.node.insert(0, node("Slice", [joiner_in.name, "meeting_zero", "meeting_width", "meeting_axis"], [original_input]))
+    axis_input = ["meeting_axis"] if joiner_opset >= 18 else []
+    axis_attribute = {} if axis_input else {"axes": [1]}
     jgraph.node.extend([
         node("Gather", [joiner_in.name, "meeting_piece_column"], ["meeting_previous_float"], axis=1),
         node("Cast", ["meeting_previous_float"], ["meeting_previous_raw"], to=TensorProto.INT64),
         node("Clip", ["meeting_previous_raw", "meeting_low", "meeting_high"], ["meeting_previous"]),
-        node("Gather", ["meeting_offsets", "meeting_previous"], ["meeting_offset"], axis=0),
-        node("Mul", ["meeting_offset", "meeting_mask"], ["meeting_backoff"]),
-        node("Add", ["meeting_base", "meeting_backoff"], ["meeting_default_lm"]),
         node("Gather", ["meeting_indices", "meeting_previous"], ["meeting_followers"], axis=0),
         node("Gather", ["meeting_updates", "meeting_previous"], ["meeting_updates_for_previous"], axis=0),
         node("Shape", [original_logits], ["meeting_shape"]),
         node("ConstantOfShape", ["meeting_shape"], ["meeting_zeros"]),
         node("ScatterElements", ["meeting_zeros", "meeting_followers", "meeting_updates_for_previous"],
              ["meeting_observed_lm"], axis=1),
-        node("Add", ["meeting_default_lm", "meeting_observed_lm"], ["meeting_log_lm"]),
-        node("Add", [original_logits, "meeting_log_lm"], ["meeting_fused_logits"]),
+        node("Add", ["meeting_base", "meeting_observed_lm"], ["meeting_log_lm"]),
+        node("Add", [original_logits, "meeting_log_lm"], ["meeting_biased_logits"]),
+        # Preserve the original lexical probability mass before Sherpa's LogSoftmax.
+        node("Slice", [original_logits, "meeting_zero", "meeting_words_begin", "meeting_axis"], ["meeting_special"]),
+        node("Slice", [original_logits, "meeting_words_begin", "meeting_vocab_end", "meeting_axis"], ["meeting_am_words"]),
+        node("Slice", ["meeting_biased_logits", "meeting_words_begin", "meeting_vocab_end", "meeting_axis"],
+             ["meeting_biased_words"]),
+        node("ReduceLogSumExp", ["meeting_am_words", *axis_input], ["meeting_am_mass"], **axis_attribute),
+        node("ReduceLogSumExp", ["meeting_biased_words", *axis_input], ["meeting_biased_mass"], **axis_attribute),
+        node("Sub", ["meeting_am_mass", "meeting_biased_mass"], ["meeting_mass_correction"]),
+        node("Add", ["meeting_biased_words", "meeting_mass_correction"], ["meeting_fused_words"]),
+        node("Concat", ["meeting_special", "meeting_fused_words"], ["meeting_fused_logits"], axis=1),
     ])
     joiner_out.name = "meeting_fused_logits"
     outputs = (output / "decoder.onnx", output / "joiner.onnx")

@@ -19,6 +19,7 @@ def check_install() -> None:
     import onnxruntime
     import kaldi_native_fbank
     import psutil
+    import sentencepiece
     import sherpa_onnx
 
     tkinter.Tcl().eval("package require Tcl")
@@ -44,6 +45,7 @@ def main() -> int:
     parser.add_argument("--mic-only", action="store_true", help="시스템 소리 없이 --mic 장치만 사용")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/default.json")
     parser.add_argument("--lm-text", type=Path, help="Zipformer 언어 모델에 사용할 UTF-8 TXT 또는 JSON")
+    parser.add_argument("--lm-weight", type=float, help="Zipformer 언어 모델 로그 점수 가중치 (0~1)")
     parser.add_argument("--output", type=Path, help="확정 전사를 UTF-8 TXT로 저장")
     parser.add_argument("--record", type=Path, metavar="WAV", help="실시간 입력을 새 WAV 파일로 녹음")
     parser.add_argument("--benchmark", type=Path, help="실행 지표를 JSON으로 저장")
@@ -63,7 +65,13 @@ def main() -> int:
 
         settings = Settings.load(args.config)
         if args.lm_text:
-            settings = replace(settings, adaptation_text=args.lm_text.read_text(encoding="utf-8-sig"))
+            from app.language_model import read_corpus_file
+
+            settings = replace(settings, adaptation_text=read_corpus_file(args.lm_text))
+        if args.lm_weight is not None:
+            if not 0 <= args.lm_weight <= 1:
+                raise ValueError("--lm-weight는 0~1이어야 합니다.")
+            settings = replace(settings, lm_weight=args.lm_weight)
         if args.check_install:
             check_install()
             return 0
