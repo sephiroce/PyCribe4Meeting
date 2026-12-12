@@ -9,7 +9,7 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 ## Windows 11 설치
 
 1. **Windows 11 x64**와 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12 계열을 지원하는 NVIDIA 드라이버를 준비합니다. [ONNX Runtime CUDA 요구사항](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
-2. [GitHub Releases](https://github.com/sephiroce/verbatim_transcript/releases/latest)에서 `PyCribe4Meeting-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
+2. [GitHub Releases](https://github.com/sephiroce/PyCribe4Meeting/releases/latest)에서 `PyCribe4Meeting-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
 3. `PyCribe4Meeting-Setup-x64.exe`를 실행합니다. 설치 마법사는 CUDA 12를 지원하는 NVIDIA 드라이버를 감지하면 **NVIDIA GPU 가속**을 기본 선택합니다. 현재 드라이버와 선택한 환경의 예상 용량을 확인할 수 있습니다. Python이 포함되어 있으며 설치 중에 실행 환경에 필요한 패키지를 받습니다. [NVIDIA CUDA 12 호환 드라이버](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/)
 4. 시작 메뉴에서 **PyCribe4Meeting**을 열고 **모델 출처**에서 Korean Zipformer, Pyannote, CAM++를 하나씩 선택합니다. 모델마다 배포 주소를 검토하고 다운로드를 승인합니다.
 5. 세 모델의 파일이 준비되면 **모델 로딩**을 누릅니다. 로딩이 완료되면 **시작**이 활성화됩니다.
@@ -67,8 +67,8 @@ Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공�
 설치 파일 없이 소스에서 실행하려면 [Python 3.11 x64](https://www.python.org/downloads/windows/)를 Launcher와 Tcl/Tk를 포함하여 설치합니다. PowerShell에서 `py -3.11 --version`을 확인한 뒤 실행합니다.
 
 ```powershell
-git clone https://github.com/sephiroce/verbatim_transcript.git
-cd verbatim_transcript
+git clone https://github.com/sephiroce/PyCribe4Meeting.git
+cd PyCribe4Meeting
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 ```
