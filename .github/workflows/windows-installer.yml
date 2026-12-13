@@ -123,9 +123,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Runtime check failed with code $LASTEXITCODE"
           }
-          & .\python\python.exe -I -c "import os, sys; from pathlib import Path; from tempfile import TemporaryDirectory; sys.path.insert(0, os.getcwd()); from app.kenlm import train_kenlm; d = TemporaryDirectory(); assert 'ngram 5=' in train_kenlm('3 4 5 6 7 8\n3 4 5 6 7 9\n', 5, Path(d.name)).read_text(); d.cleanup()"
+          & .\python\python.exe -I -X utf8 -c "import os, sys; from pathlib import Path; from tempfile import TemporaryDirectory; sys.path.insert(0, os.getcwd()); from app.kenlm import train_ngram; d = TemporaryDirectory(); model = train_ngram('3 4 5 6 7 8\n3 4 5 6 7 9\n', 5, Path(d.name)); assert model.smoothing.startswith('Witten') and model.warning and 'ngram 5=' in model.arpa.read_text(); d.cleanup()"
           if ($LASTEXITCODE -ne 0) {
-            throw "Bundled KenLM could not train a 5-gram model."
+            throw "Bundled KenLM with Witten-Bell fallback could not train a 5-gram model."
           }
           Remove-Item Env:TCL_LIBRARY, Env:TK_LIBRARY
           & .\python\python.exe -I -c "import os, sys, tkinter, onnxruntime; sys.path.insert(0, os.getcwd()); from app.models import ROOT, Settings; from app.ui import configure_window; assert 'CUDAExecutionProvider' not in onnxruntime.get_available_providers(); root = tkinter.Tk(); root.withdraw(); configure_window(root, Settings.load(ROOT / 'configs/default.json')); assert root.title().startswith('PyCribe4Meeting'); root.update(); root.destroy()"

@@ -8,7 +8,7 @@ import unicodedata
 import numpy as np
 
 from app.context_bias import HASH_MODULUS, ContextFst, contextual_phrases
-from app.kenlm import arpa_tables, train_kenlm
+from app.kenlm import arpa_tables, train_ngram
 
 KOREAN_POSTPOSITIONS = {"은", "는", "이", "가", "을", "를", "의", "에", "에서", "에게", "께", "과", "와", "으로", "로", "도", "만"}
 MAX_BACKGROUND_LOG_LOSS = 0.18
@@ -161,7 +161,7 @@ def tokenized_corpus(tokens_path: Path, text: str, vocab_size: int, *,
 
 def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Path, text: str,
                          weight: float, output: Path, *, tokenizer_path: Path | None = None,
-                         order: int = 2, report=lambda _: None) -> tuple[Path, Path]:
+                         order: int = 2, report=lambda _: None, notify=None) -> tuple[Path, Path]:
     import onnx
     from onnx import TensorProto, helper, numpy_helper
 
@@ -180,9 +180,10 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
             or min(decoder_opset, joiner_opset) < 13):
         raise ValueError("언어 모델을 적용할 수 있는 Zipformer ONNX 형식이 필요합니다.")
     corpus = tokenized_corpus(tokens_path, text, vocab_size, tokenizer_path=tokenizer_path)
-    kenlm = arpa_tables(train_kenlm(corpus.text, order, output), vocab_size, order, 1.0)
+    trained = train_ngram(corpus.text, order, output)
+    lm_scores = arpa_tables(trained.arpa, vocab_size, order, 1.0)
     phrases = contextual_phrases(corpus.terms, corpus.examples, corpus.boundaries, corpus.word_starts,
-                                 kenlm, vocab_size, order, weight)
+                                 lm_scores, vocab_size, order, weight)
     scores = ContextFst(phrases, corpus.boundaries).compile(vocab_size, acoustic_context)
     if len(scores["keys"]) > 2**24:
         raise ValueError("Zipformer에 결합하기에는 KenLM 문맥이 너무 많습니다. 입력을 줄이세요.")
@@ -331,5 +332,7 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
         onnx.checker.check_model(model)
         onnx.save(model, path)
     skipped_message = f" · 분절할 수 없는 단어 {corpus.skipped}개 제외" if corpus.skipped else ""
-    report(f"문맥 FST · KenLM {order}-gram · {corpus.tokenizer}{skipped_message}")
+    if trained.warning:
+        (notify or report)(trained.warning)
+    report(f"문맥 FST · {trained.smoothing} {order}-gram · {corpus.tokenizer}{skipped_message}")
     return outputs

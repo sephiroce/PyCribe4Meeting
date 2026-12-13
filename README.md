@@ -77,11 +77,11 @@ Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공�
 }
 ```
 
-**N-gram 차수**는 `2`부터 `6`까지이며 기본값은 `3`입니다. **LM 가중치**는 `0`부터 `1`까지이며 기본값은 `0.15`입니다. 설정한 뒤 **적용 → 모델 로딩 → 시작** 순서로 실행합니다. `0` 또는 빈 입력은 기본 인식을 사용합니다. 명령줄에서는 `--lm-text`, `--lm-order`, `--lm-weight`를 사용합니다. 기본값은 `configs/default.json`의 `lm_order`와 `lm_weight`에서 조정합니다.
+**N-gram 차수**는 `2`부터 `6`까지이며 기본값은 `3`입니다. **LM 가중치**는 `0`부터 `1`까지이며 기본값은 `0.15`입니다. 파일을 불러오거나 직접 입력한 뒤 **적용 → 모델 로딩 → 시작** 순서로 실행합니다. LM 학습과 모델 로딩이 끝날 때까지 **시작**은 비활성화됩니다. `0` 또는 빈 입력은 기본 인식을 사용합니다. 명령줄에서는 `--lm-text`, `--lm-order`, `--lm-weight`를 사용합니다. 기본값은 `configs/default.json`의 `lm_order`와 `lm_weight`에서 조정합니다.
 
-앱은 회의 텍스트를 Zipformer 서브워드로 분절하고 **KenLM `lmplz`**로 지정한 N의 언어 모델을 로컬에서 학습합니다. 스무딩은 **Modified Kneser–Ney**이며, 예문이 적어 할인 계수를 추정할 수 없는 차수에는 KenLM 기본 보정 계수 `0.5 / 1.0 / 1.5`를 사용합니다. Zipformer의 공식 `bpe.model`이 있으면 SentencePiece로 분절하며, **모델 출처 → Korean Zipformer**에서 승인하면 토크나이저를 추가할 수 있습니다. [KenLM 학습 문서](https://kheafield.com/code/kenlm/estimation/)
+앱은 회의 텍스트를 Zipformer 서브워드로 분절하고 지정한 차수의 언어 모델을 로컬에서 학습합니다. 기본 스무딩은 **KenLM `lmplz`의 Modified Kneser–Ney**입니다. 어느 차수에서든 조정 빈도 구간이 비어 있거나 할인 계수를 사용할 수 없으면 전체 LM을 같은 차수의 **Witten–Bell** 방식으로 학습하고 **언어 모델 학습 알림**을 표시합니다. Zipformer의 공식 `bpe.model`이 있으면 SentencePiece로 분절하며, **모델 출처 → Korean Zipformer**에서 승인하면 토크나이저를 추가할 수 있습니다. [KenLM 학습 문서](https://kheafield.com/code/kenlm/estimation/)
 
-보정 경로는 용어를 서브워드 FST로 만들어 Sherpa 수정 빔 검색의 후보 선택 전에 적용합니다. KenLM은 용어 보너스의 크기를 계산하는 데 사용됩니다. 예문에서 용어 앞에 확인된 문맥은 최대 `N-1`개 토큰까지 활용합니다. 앞 문맥 없이 등장하는 용어에는 더 작은 보너스를 주고, 일부만 일치한 경로의 잠정 보너스는 이어지는 토큰이 어긋날 때 FST에서 상쇄합니다. 보정 시 빔은 최대 8개 후보를 유지합니다. [Zhao et al., Interspeech 2019](https://www.isca-archive.org/interspeech_2019/zhao19d_interspeech.html)
+보정 경로는 용어를 서브워드 FST로 만들어 Sherpa 수정 빔 검색의 후보 선택 전에 적용합니다. 학습한 LM은 용어 보너스의 크기를 계산하는 데 사용됩니다. 예문에서 용어 앞에 확인된 문맥은 최대 `N-1`개 토큰까지 활용합니다. 앞 문맥 없이 등장하는 용어에는 더 작은 보너스를 주고, 일부만 일치한 경로의 잠정 보너스는 이어지는 토큰이 어긋날 때 FST에서 상쇄합니다. 보정 시 빔은 최대 8개 후보를 유지합니다. [Zhao et al., Interspeech 2019](https://www.isca-archive.org/interspeech_2019/zhao19d_interspeech.html)
 
 음성 인식 로그 점수는 전사 토큰 사이에서만 재정규화하므로 blank와 `<unk>` 확률은 유지됩니다. 일반 후보가 정규화로 잃을 수 있는 로그확률은 디코딩 스텝당 `0.18 × LM 가중치` 이내로 제한합니다. 기본값에서 상한은 `0.027`입니다. Zipformer 어휘로 분절할 수 없는 용어는 보정 대상에서 제외합니다.
 

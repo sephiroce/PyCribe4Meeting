@@ -487,7 +487,7 @@ def configure_window(root: tk.Tk, settings) -> None:
             status.set("대기 중인 오디오를 처리하고 있습니다…")
             return
         models = loaded_models
-        if models is None or loaded_adaptation != adaptation:
+        if loading_models or model_task_active or models is None or loaded_adaptation != adaptation:
             return
         mode = input_box.current()
         if not confirm_save(new_session=True):
@@ -578,6 +578,7 @@ def configure_window(root: tk.Tk, settings) -> None:
 
         def work():
             message = ""
+            notices = []
 
             def report(text):
                 nonlocal message
@@ -586,15 +587,16 @@ def configure_window(root: tk.Tk, settings) -> None:
 
             try:
                 if previous_models is None:
-                    models = load_models(requested_settings, report)
+                    models = load_models(requested_settings, report, notify=notices.append)
                 else:
                     report("Zipformer 언어 모델 설정을 적용하는 중…")
                     requested_settings.check_files(verify_checksum=True, keys=ASR_MODEL_KEYS)
-                    models = replace(previous_models, recognizer=load_recognizer(requested_settings, report))
+                    models = replace(previous_models, recognizer=load_recognizer(requested_settings, report,
+                                                                                notify=notices.append))
             except Exception as exc:
-                events.put(("loaded", (None, str(exc), requested, message)))
+                events.put(("loaded", (None, str(exc), requested, message, [])))
             else:
-                events.put(("loaded", (models, None, requested, message)))
+                events.put(("loaded", (models, None, requested, message, notices)))
 
         Thread(target=work, name="ModelLoad", daemon=True).start()
 
@@ -781,7 +783,7 @@ def configure_window(root: tk.Tk, settings) -> None:
                 edit_button.configure(state="normal" if transcript.final else "disabled")
                 changed = True
             elif kind == "loaded":
-                models, error, requested, message = item
+                models, error, requested, message, notices = item
                 loading_models = False
                 if error is not None:
                     check_model_files()
@@ -793,6 +795,8 @@ def configure_window(root: tk.Tk, settings) -> None:
                         status.set(f"{message} · 시작을 누르세요")
                     else:
                         status.set("모델 로딩 완료 · 시작을 누르세요")
+                    if notices:
+                        messagebox.showwarning("언어 모델 학습 알림", "\n\n".join(notices), parent=root)
                 update_model_controls()
             else:
                 status.set(item)

@@ -165,7 +165,7 @@ class CamEmbedding(OnnxModel):
         return vector / norm if np.isfinite(norm) and norm > 0 else None
 
 
-def load_recognizer(settings: Settings, report=lambda _: None):
+def load_recognizer(settings: Settings, report=lambda _: None, *, notify=None):
     import sherpa_onnx
 
     paths = {name: str(settings.models[name]) for name in ASR_MODEL_KEYS}
@@ -189,6 +189,7 @@ def load_recognizer(settings: Settings, report=lambda _: None):
             settings.models["decoder"], settings.models["joiner"], settings.models["tokens"],
             settings.adaptation_text, settings.lm_weight, Path(temporary),
             tokenizer_path=tokenizer if tokenizer.is_file() else None, order=settings.lm_order, report=report,
+            notify=notify,
         )
         paths.update(decoder=str(decoder), joiner=str(joiner))
         return sherpa_onnx.OnlineRecognizer.from_transducer(

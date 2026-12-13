@@ -38,7 +38,7 @@ class LoadedModels:
     recognizer: object
 
 
-def load_models(settings: Settings, report=lambda _: None) -> LoadedModels:
+def load_models(settings: Settings, report=lambda _: None, *, notify=None) -> LoadedModels:
     settings.check_files(verify_checksum=True)
     cuda_available = {settings.segmentation_device, settings.embedding_device} != {"cpu"} and prepare_cuda(report)
     segmenter = PyannoteSegmentation(
@@ -58,7 +58,7 @@ def load_models(settings: Settings, report=lambda _: None) -> LoadedModels:
         embedding = SherpaEmbedding(settings.models["embedding"], settings.threads)
     if settings.adaptation_text.strip() and settings.lm_weight:
         report("입력한 텍스트로 Zipformer 언어 모델을 만드는 중…")
-    return LoadedModels(segmenter, embedding, load_recognizer(settings, report))
+    return LoadedModels(segmenter, embedding, load_recognizer(settings, report, notify=notify))
 
 
 class Transcription:

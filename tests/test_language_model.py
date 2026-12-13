@@ -1,10 +1,11 @@
 from io import BytesIO
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import numpy as np
 import pytest
 
-from app.kenlm import arpa_tables, find_lmplz, train_kenlm
+from app.kenlm import NgramTraining, arpa_tables, find_lmplz, train_ngram, write_witten_bell
 from app.context_bias import HASH_MODULUS, ContextFst, contextual_phrases
 from app.language_model import MAX_BACKGROUND_LOG_LOSS, build_adapted_models, corpus_lines, read_corpus_file, tokenized_corpus
 
@@ -61,16 +62,73 @@ def test_sentencepiece_uses_acoustic_piece_ids_and_skips_its_unknown_tokens(tmp_
     assert "SentencePiece" in corpus.tokenizer and corpus.skipped == 1
 
 
-def test_kenlm_trains_requested_order_with_sparse_counts(tmp_path):
+def test_sparse_corpus_uses_witten_bell_at_the_requested_order(tmp_path):
     try:
         find_lmplz()
     except FileNotFoundError:
         pytest.skip("Build KenLM and add lmplz to PATH to test training.")
-    arpa = train_kenlm("3 4 5 6 7 8\n3 4 5 6 7 9\n", 5, tmp_path)
-    assert "ngram 5=" in arpa.read_text(encoding="ascii")
-    tables = arpa_tables(arpa, 11, 5, 0.15)
+    model = train_ngram("3 4 5 6 7 8\n3 4 5 6 7 9\n", 5, tmp_path)
+    assert model.smoothing == "Witten–Bell" and "5-gram" in model.warning
+    assert "ngram 5=6" in model.arpa.read_text(encoding="ascii")
+    tables = arpa_tables(model.arpa, 11, 5, 0.15)
     assert np.all(tables["base"][[0, 1, 2, 10]] == 0)
     assert np.all(tables["known"][[0, 1, 2, 10]] == 0)
+
+
+def test_balanced_corpus_retains_modified_kneser_ney(tmp_path):
+    try:
+        find_lmplz()
+    except FileNotFoundError:
+        pytest.skip("Build KenLM and add lmplz to PATH to test training.")
+    # Give trailing tokens one through four distinct predecessors and vary bigram frequencies.
+    groups = (8, 6, 4, 2)
+    lines = []
+    for distinct, size in enumerate(groups, 1):
+        first = 10 + sum(groups[:distinct - 1])
+        for target in range(first, first + size):
+            for j in range(distinct):
+                lines.extend([f"{3 + j} {target}"] * (j + 1))
+    model = train_ngram("\n".join(lines) + "\n", 2, tmp_path)
+    assert model.smoothing == "KenLM Modified Kneser–Ney" and not model.warning
+
+
+def test_n4_boundary_switches_to_witten_bell_even_if_kenlm_exits_successfully(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.kenlm.find_lmplz", lambda: Path("lmplz"))
+
+    def run(command, **kwargs):
+        (kwargs["cwd"] / "meeting.arpa").write_text("provisional KenLM artifact", encoding="ascii")
+        return CompletedProcess(command, 0, stderr=b"Statistics:\n1 7 D1=0.4 D2=0.8 D3+=1.2\n2 8 D1=0.5 D2=1.0 D3+=3\n")
+
+    monkeypatch.setattr("app.kenlm.subprocess.run", run)
+    model = train_ngram("3 4\n3 5\n", 2, tmp_path)
+    assert model.smoothing == "Witten–Bell" and "2-gram의 D3+" in model.warning
+    assert "provisional" not in model.arpa.read_text(encoding="ascii")
+
+
+def test_witten_bell_probabilities_interpolate_and_normalize(tmp_path):
+    arpa = tmp_path / "model.arpa"
+    write_witten_bell("3 4\n3 5\n", 2, arpa)
+    entries = {}
+    for line in arpa.read_text(encoding="ascii").splitlines():
+        if "\t" in line:
+            score, phrase, *backoff = line.split("\t")
+            entries[tuple(phrase.split())] = (10 ** float(score), 10 ** float(backoff[0]) if backoff else 1)
+    assert entries[("4",)][0] == pytest.approx(0.18)
+    assert entries[("3", "4")][0] == pytest.approx(0.34)
+    assert entries[("3",)][1] == pytest.approx(0.50)
+    conditional = [entries[("3", token)][0] if ("3", token) in entries
+                   else entries[("3",)][1] * entries[(token,)][0]
+                   for token in ("3", "4", "5", "</s>", "<unk>")]
+    assert conditional[0] == pytest.approx(0.14) and sum(conditional) == pytest.approx(1.0)
+
+
+def test_unrelated_kenlm_errors_propagate(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.kenlm.find_lmplz", lambda: Path("lmplz"))
+    monkeypatch.setattr("app.kenlm.subprocess.run", lambda command, **_:
+                        CompletedProcess(command, 1, stderr=b"Could not write model: disk is full."))
+    with pytest.raises(ValueError, match="disk is full"):
+        train_ngram("3 4\n", 2, tmp_path)
+    assert not (tmp_path / "meeting.arpa").exists()
 
 
 def test_context_fst_refunds_incomplete_and_inside_word_matches():
@@ -118,7 +176,8 @@ def test_context_fusion_helps_early_candidates_and_caps_background_loss(tmp_path
     arpa = tmp_path / "test.arpa"
     arpa.write_text("\\1-grams:\n" + "\n".join(f"-1 {token}" for token in range(3, 14)) + "\n\\end\\",
                     encoding="ascii")
-    monkeypatch.setattr("app.language_model.train_kenlm", lambda _text, order, _output: arpa if order == 5 else None)
+    monkeypatch.setattr("app.language_model.train_ngram", lambda _text, order, _output:
+                        NgramTraining(arpa, "Witten–Bell") if order == 5 else None)
     corpus = '{"terms":["데이터 플랫폼"],"sentences":["소개 데이터 플랫폼 회의", "오늘 회의 시작"]}'
     weight = 1.0
     decoder = tmp_path / "orig-decoder.onnx"

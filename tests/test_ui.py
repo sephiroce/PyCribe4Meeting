@@ -41,7 +41,7 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
     prompts = []
     answers = iter((None, False))
     monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda _title, text, **_: (prompts.append(text), next(answers))[1])
-    monkeypatch.setattr(ui, "load_models", lambda *_: loaded)
+    monkeypatch.setattr(ui, "load_models", lambda *_, **__: loaded)
     from app.audio import Device
 
     monkeypatch.setattr(ui, "list_devices", lambda: [Device("out", "Speaker", True), Device("in", "Mic", False)])
@@ -172,9 +172,16 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
     changes = []
     inputs = []
     next_speaker = Event()
+    training = Event()
+    allow_finish = Event()
+    notices = []
 
-    def reload_recognizer(settings, report):
+    def reload_recognizer(settings, report, *, notify):
         changes.append((settings.adaptation_text, settings.lm_weight, settings.lm_order))
+        if settings.lm_order == 5:
+            training.set()
+            notify("Witten–Bell 방식으로 5-gram을 학습했습니다.")
+            assert allow_finish.wait(4)
         report(f"KenLM {settings.lm_order}-gram 적용")
         return adapted
 
@@ -186,9 +193,10 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         stop.wait(4)
 
     monkeypatch.setattr(Settings, "check_files", lambda self, **_: None)
-    monkeypatch.setattr(ui, "load_models", lambda *_: loaded)
+    monkeypatch.setattr(ui, "load_models", lambda *_, **__: loaded)
     monkeypatch.setattr(ui, "load_recognizer", reload_recognizer)
     monkeypatch.setattr(ui, "run_session", run)
+    monkeypatch.setattr(ui.messagebox, "showwarning", lambda title, message, **_: notices.append((title, message)))
     try:
         ui.configure_window(root, Settings({}))
         controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
@@ -222,8 +230,14 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         buttons["적용"].invoke()
         assert controls["시작"].instate(["disabled"])
         controls["모델 로딩"].invoke()
+        wait_until(root, training.is_set)
+        assert controls["시작"].instate(["disabled"]) and not notices
+        controls["시작"].invoke()
+        assert not inputs
+        allow_finish.set()
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
         assert changes[-1] == (corpus, 0.35, 5)
+        assert notices == [("언어 모델 학습 알림", "Witten–Bell 방식으로 5-gram을 학습했습니다.")]
 
         controls["시작"].invoke()
         wait_until(root, lambda: "할 거야?" in caption.get("1.0", "end"))
@@ -234,6 +248,7 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         controls["시작"].invoke()
         wait_until(root, lambda: controls["시작"].cget("text") == "시작")
     finally:
+        allow_finish.set()
         next_speaker.set()
         root.destroy()
 
@@ -323,7 +338,7 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
         if set(downloaded) != set(MODELS):
             raise FileNotFoundError
 
-    def load(*_):
+    def load(*_, **__):
         load_attempts.append(True)
         if len(load_attempts) == 1:
             raise ValueError("Simulated load failure")
