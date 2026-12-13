@@ -95,7 +95,7 @@ Function SetupWelcome
     SetCtlColors $0 "${SETUP_TEXT}" "${SETUP_BG}"
     !insertmacro SetupLabel 10u 23u "${PRODUCT_NAME} 설치" "${SETUP_TEXT}"
     SendMessage $0 ${WM_SETFONT} $SetupHeadingFont 1
-    !insertmacro SetupLabel 42u 17u "설치 파일 약 48 MiB" "${SETUP_BLUE}"
+    !insertmacro SetupLabel 42u 17u "설치 파일 약 50 MiB" "${SETUP_BLUE}"
     !insertmacro SetupLabel 62u 20u "설치 후 CPU 약 ${CPU_INSTALL_SIZE}   /   GPU 약 ${GPU_INSTALL_SIZE}" "${SETUP_TEXT}"
     !insertmacro SetupLabel 88u 33u "음성 모델은 별도입니다. 앱에서 다운로드를 승인하면 설치 후 약 ${MODEL_INSTALL_SIZE}를 사용합니다." "${SETUP_MUTED}"
     !insertmacro SetupLabel 125u 20u "설치 중에는 임시 저장 공간이 더 필요할 수 있습니다." "${SETUP_MUTED}"
@@ -219,6 +219,8 @@ prepare_stage:
     File "${SOURCE_DIR}/scripts/download.py"
     File "${SOURCE_DIR}/scripts/install.py"
     File "${SOURCE_DIR}/scripts/launch.py"
+    SetOutPath "$Stage\tools\kenlm"
+    File "${KENLM_DIST}/*"
     IfErrors failed
 
     StrCpy $Failure "실행 환경 설치에 실패했습니다. 인터넷 연결과 설치 상세 로그를 확인하세요."
@@ -337,6 +339,8 @@ Section "Uninstall"
     RMDir /r "$INSTDIR\app"
     RMDir /r "$INSTDIR\configs"
     RMDir /r "$INSTDIR\scripts"
+    RMDir /r "$INSTDIR\tools\kenlm"
+    RMDir "$INSTDIR\tools"
     RMDir /r "$INSTDIR\models"
     Delete "$INSTDIR\img\${APP_ICON}"
     Delete "$INSTDIR\img\pycribe4meeting-icon.png"

@@ -10,6 +10,7 @@ runtime_sha='3e4a35e3c238e5090d36bf95c041d9052bc82d6e298cb912ba7f70f6c66cf81a'
 installer='PyCribe4Meeting-Setup-x64.exe'
 compiler="${MAKENSIS:-makensis}"
 version="$(cat "$root/VERSION")"
+kenlm="${KENLM_DIST:-$root/.build/kenlm/windows-dist}"
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid installer version.' >&2; exit 1; }
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
@@ -21,6 +22,8 @@ command -v "$compiler" >/dev/null || {
     echo 'makensis is required. On Ubuntu install nsis.' >&2
     exit 1
 }
+test -f "$kenlm/lmplz.exe" || { echo 'Build the Windows KenLM bundle before packaging. See README.md.' >&2; exit 1; }
+kenlm="$(cd -- "$kenlm" && pwd)"
 mkdir -p -- "$cache" "$dist"
 
 valid_runtime() {
@@ -36,6 +39,6 @@ if ! valid_runtime "$archive" 2>/dev/null; then
 fi
 
 "$compiler" -WX -INPUTCHARSET UTF8 "-DSOURCE_DIR=$root" "-DPYTHON_ARCHIVE=$archive" \
-    "-DOUTPUT_EXE=$dist/$installer" "-DPRODUCT_VERSION=$version" "$root/packaging/windows.nsi"
+    "-DKENLM_DIST=$kenlm" "-DOUTPUT_EXE=$dist/$installer" "-DPRODUCT_VERSION=$version" "$root/packaging/windows.nsi"
 (cd -- "$dist" && sha256sum "$installer" > "$installer.sha256")
 printf 'Installer: %s\n' "$dist/$installer"

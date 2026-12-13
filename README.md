@@ -16,7 +16,7 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 
 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 버전을 확인하거나 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
 
-설치 EXE는 이 위치의 `python/`에 앱 전용 Python과 패키지를 설치합니다. 설치와 시작 메뉴 실행은 격리 모드로 동작하며, 기존 Python 설치, 사용자 패키지, pip 설정, 시스템 PATH와 분리됩니다.
+설치 EXE는 이 위치의 `python/`에 앱 전용 Python과 패키지를 설치합니다. Windows용 KenLM `lmplz.exe`도 `tools/kenlm/`에 포함합니다. 설치와 시작 메뉴 실행은 격리 모드로 동작하며, 기존 Python 설치, 사용자 패키지, pip 설정, 시스템 PATH와 분리됩니다.
 
 ### 예상 용량
 
@@ -24,7 +24,7 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 
 | 항목 | 다운로드 | 설치 후 디스크 사용량 |
 | --- | --- | --- |
-| Windows 설치 EXE | 약 48 MiB | — |
+| Windows 설치 EXE | 약 50 MiB | — |
 | 앱 및 실행 환경 · CPU 옵션 | 추가 약 100 MiB | 약 480 MiB |
 | 앱 및 실행 환경 · NVIDIA GPU 옵션 | 추가 약 1.9 GiB | 약 3.2 GiB |
 | 별도 승인 모델 파일 7개 | 약 168 MiB | 약 163 MiB |
@@ -77,11 +77,11 @@ Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공�
 }
 ```
 
-**LM 가중치**는 `0`부터 `1`까지이며 기본값은 `0.15`입니다. 설정한 뒤 **적용 → 모델 로딩 → 시작** 순서로 실행합니다. `0` 또는 빈 입력은 기본 인식을 사용합니다. 명령줄에서는 `--lm-text`와 `--lm-weight`를 사용하거나 `configs/default.json`에서 기본 가중치인 `lm_weight`를 조정합니다.
+**N-gram 차수**는 `2`부터 `6`까지이며 기본값은 `3`입니다. **LM 가중치**는 `0`부터 `1`까지이며 기본값은 `0.15`입니다. 설정한 뒤 **적용 → 모델 로딩 → 시작** 순서로 실행합니다. `0` 또는 빈 입력은 기본 인식을 사용합니다. 명령줄에서는 `--lm-text`, `--lm-order`, `--lm-weight`를 사용합니다. 기본값은 `configs/default.json`의 `lm_order`와 `lm_weight`에서 조정합니다.
 
-앱은 Python과 NumPy로 입력 텍스트의 Zipformer 서브워드 출현 빈도와 2-gram을 계산합니다. Zipformer의 공식 `bpe.model`을 설치한 경우 SentencePiece로 토큰화합니다. 이전 설치에서는 `tokens.txt`로 분절하며 **모델 출처 → Korean Zipformer**에서 승인하면 토크나이저를 추가할 수 있습니다.
+앱은 회의 텍스트를 Zipformer 서브워드로 분절하고 **KenLM `lmplz`**로 지정한 N의 언어 모델을 로컬에서 학습합니다. 스무딩은 **Modified Kneser–Ney**이며, 예문이 적어 할인 계수를 추정할 수 없는 차수에는 KenLM 기본 보정 계수 `0.5 / 1.0 / 1.5`를 사용합니다. Zipformer의 공식 `bpe.model`이 있으면 SentencePiece로 분절하며, **모델 출처 → Korean Zipformer**에서 승인하면 토크나이저를 추가할 수 있습니다. [KenLM 학습 문서](https://kheafield.com/code/kenlm/estimation/)
 
-보정은 Sherpa 빔 검색의 후보 선택 전에 수행합니다. 음성 인식 로그 점수에 `가중치 × 2-gram 로그 우도비`를 더하고, 텍스트 토큰의 확률 합이 원래와 같도록 정규화합니다. 따라서 blank와 `<unk>`의 확률은 음성 모델 값 그대로 유지됩니다. 회의 자료에 없는 기존 토큰은 음성 점수로 계속 경쟁하며, Zipformer 어휘로 분절할 수 없는 단어는 학습에서 제외합니다.
+보정은 Sherpa 빔 검색의 후보 선택 전에 수행합니다. 후보마다 직전 최대 `N-1`개 토큰을 사용해 KenLM 로그확률과 백오프를 적용합니다. 음성 인식 로그 점수에 가중 보정값을 더하고, 텍스트 토큰의 확률 합이 원래와 같도록 정규화합니다. blank와 `<unk>`의 확률은 음성 모델 값 그대로 유지됩니다. 회의 자료에 없는 기존 토큰은 음성 점수로 계속 경쟁하며, Zipformer 어휘로 분절할 수 없는 단어는 보정 대상에서 제외합니다.
 
 ## 소스에서 설치 및 실행
 
@@ -90,6 +90,18 @@ Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공�
 ```powershell
 git clone https://github.com/sephiroce/PyCribe4Meeting.git
 cd PyCribe4Meeting
+```
+
+KenLM을 빌드하려면 MSYS2의 **UCRT64** 셸에서 프로젝트 폴더로 이동해 아래 명령을 실행합니다. 앱은 이 빌드 결과나 PATH에 이미 있는 `lmplz.exe`를 사용합니다. [MSYS2 설치](https://www.msys2.org/)
+
+```bash
+pacman -S --needed curl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+bash packaging/build-kenlm.sh
+```
+
+PowerShell에서 설치하고 실행합니다.
+
+```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 ```
@@ -107,7 +119,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 .\.venv\Scripts\python.exe -I scripts\launch.py --record .\meeting.wav --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --mic '<마이크 ID>' --mic-only --output .\meeting.txt
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --output .\sample.txt --benchmark .\metrics.json
-.\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --lm-text .\meeting-context.json --lm-weight 0.15 --output .\sample.txt
+.\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --lm-text .\meeting-context.json --lm-order 5 --lm-weight 0.15 --output .\sample.txt
 ```
 
 - 하단 발언 구간 패널과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
@@ -137,9 +149,11 @@ python3 -m venv .venv
 
 자막 창 테스트까지 포함하려면 Tcl/Tk와 Xvfb가 설치된 환경에서 `xvfb-run -a .venv/bin/python -m pytest -q`를 실행합니다. 테스트에는 모의 오디오와 모의 추론을 사용합니다.
 
+실제 KenLM 학습 테스트를 포함하려면 CMake, Ninja, C++ 컴파일러 및 Boost 개발 패키지를 준비하고 `bash packaging/build-kenlm.sh`를 실행합니다. PATH에서 기존 `lmplz`를 찾아 사용할 수도 있습니다.
+
 ## Windows 설치 파일 빌드
 
-Linux에서 NSIS, curl, sha256sum을 준비하고 `./packaging/build-windows.sh`를 실행하면 `dist/PyCribe4Meeting-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. 빌드 스크립트는 배포용 Python 3.11 런타임을 내려받아 해시를 대조합니다. GitHub Actions는 같은 스크립트로 설치 파일을 만들고 Windows 러너에서 CPU 설치와 시작 메뉴 바로 가기를 점검합니다. [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
+Windows UCRT64에서 만든 `.build/kenlm/windows-dist/`를 Linux 체크아웃에 복사하거나 `KENLM_DIST`로 해당 폴더를 지정합니다. Linux에서 NSIS, curl, sha256sum을 준비하고 `./packaging/build-windows.sh`를 실행하면 `dist/PyCribe4Meeting-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. GitHub Actions는 KenLM을 공식 소스에서 빌드하고 Windows에서 설치, 시작 메뉴 바로 가기, 5-gram 학습을 확인합니다. [KenLM 공식 저장소](https://github.com/kpu/kenlm) · [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
 
 Windows 실기에서는 입력 전환, 짧은 맞장구, 화자 전환 정확도, 캡처 유실, RTX 3050 8GB의 60분 안정성을 각각 점검합니다. 정량 평가 항목은 [Work.md](Work.md)에 있습니다.
 

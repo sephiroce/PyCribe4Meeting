@@ -174,8 +174,8 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
     next_speaker = Event()
 
     def reload_recognizer(settings, report):
-        changes.append((settings.adaptation_text, settings.lm_weight))
-        report("Zipformer 2-gram 적용")
+        changes.append((settings.adaptation_text, settings.lm_weight, settings.lm_order))
+        report(f"KenLM {settings.lm_order}-gram 적용")
         return adapted
 
     def run(settings, stop, emit, *_args, models, **_kwargs):
@@ -203,7 +203,7 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         assert controls["시작"].instate(["disabled"])
         controls["모델 로딩"].invoke()
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
-        assert changes == [(corpus, 0.15)]
+        assert changes == [(corpus, 0.15, 3)]
 
         input_file = tmp_path / "용어.json"
         input_file.write_text(corpus, encoding="utf-8-sig")
@@ -218,11 +218,12 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         weight = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Spinbox))
         weight.delete(0, "end")
         weight.insert(0, "0.35")
+        next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Combobox)).set("5")
         buttons["적용"].invoke()
         assert controls["시작"].instate(["disabled"])
         controls["모델 로딩"].invoke()
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
-        assert changes[-1] == (corpus, 0.35)
+        assert changes[-1] == (corpus, 0.35, 5)
 
         controls["시작"].invoke()
         wait_until(root, lambda: "할 거야?" in caption.get("1.0", "end"))

@@ -8,6 +8,7 @@ from threading import Event
 
 from app import APP_NAME
 from app.audio import list_devices
+from app.kenlm import LM_ORDERS, find_lmplz
 from app.models import ROOT, Settings
 from app.session import Transcript, run_session
 
@@ -23,6 +24,7 @@ def check_install() -> None:
     import sherpa_onnx
 
     tkinter.Tcl().eval("package require Tcl")
+    find_lmplz()
     if "CPUExecutionProvider" not in onnxruntime.get_available_providers():
         raise RuntimeError("ONNX Runtime CPU provider is unavailable.")
     if sys.platform == "win32":
@@ -46,6 +48,7 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=ROOT / "configs/default.json")
     parser.add_argument("--lm-text", type=Path, help="Zipformer 언어 모델에 사용할 UTF-8 TXT 또는 JSON")
     parser.add_argument("--lm-weight", type=float, help="Zipformer 언어 모델 로그 점수 가중치 (0~1)")
+    parser.add_argument("--lm-order", type=int, choices=LM_ORDERS, metavar="N", help="KenLM N-gram 차수 (2~6)")
     parser.add_argument("--output", type=Path, help="확정 전사를 UTF-8 TXT로 저장")
     parser.add_argument("--record", type=Path, metavar="WAV", help="실시간 입력을 새 WAV 파일로 녹음")
     parser.add_argument("--benchmark", type=Path, help="실행 지표를 JSON으로 저장")
@@ -72,6 +75,8 @@ def main() -> int:
             if not 0 <= args.lm_weight <= 1:
                 raise ValueError("--lm-weight는 0~1이어야 합니다.")
             settings = replace(settings, lm_weight=args.lm_weight)
+        if args.lm_order is not None:
+            settings = replace(settings, lm_order=args.lm_order)
         if args.check_install:
             check_install()
             return 0

@@ -20,7 +20,30 @@ permissions:
   contents: read
 
 jobs:
+  kenlm:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            curl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - name: Build KenLM from its pinned source
+        shell: msys2 {0}
+        run: bash packaging/build-kenlm.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: KenLM-Windows-x64
+          path: .build/kenlm/windows-dist/*
+          if-no-files-found: error
+
   build:
+    needs: kenlm
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -30,6 +53,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y nsis
+      - uses: actions/download-artifact@v8
+        with:
+          name: KenLM-Windows-x64
+          path: .build/kenlm/windows-dist
       - name: Build Windows installer
         run: ./packaging/build-windows.sh
       - uses: actions/upload-artifact@v7
@@ -83,6 +110,10 @@ jobs:
           & .\python\python.exe -I -X utf8 scripts\launch.py --check-install
           if ($LASTEXITCODE -ne 0) {
             throw "Runtime check failed with code $LASTEXITCODE"
+          }
+          & .\python\python.exe -I -c "import os, sys; from pathlib import Path; from tempfile import TemporaryDirectory; sys.path.insert(0, os.getcwd()); from app.kenlm import train_kenlm; d = TemporaryDirectory(); assert 'ngram 5=' in train_kenlm('3 4 5 6 7 8\n3 4 5 6 7 9\n', 5, Path(d.name)).read_text(); d.cleanup()"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled KenLM could not train a 5-gram model."
           }
           Remove-Item Env:TCL_LIBRARY, Env:TK_LIBRARY
           & .\python\python.exe -I -c "import os, sys, tkinter, onnxruntime; sys.path.insert(0, os.getcwd()); from app.models import ROOT, Settings; from app.ui import configure_window; assert 'CUDAExecutionProvider' not in onnxruntime.get_available_providers(); root = tkinter.Tk(); root.withdraw(); configure_window(root, Settings.load(ROOT / 'configs/default.json')); assert root.title().startswith('PyCribe4Meeting'); root.update(); root.destroy()"

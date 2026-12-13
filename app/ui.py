@@ -12,6 +12,7 @@ import webbrowser
 from app import APP_NAME, ui_theme as theme
 from app.audio import default_microphone_id, list_devices
 from app.capture_buffer import CapturePause
+from app.kenlm import LM_ORDERS
 from app.docking import DockPanels
 from app.language_model import corpus_lines, read_corpus_file
 from app.models import ASR_MODEL_KEYS, RATE, load_recognizer
@@ -207,7 +208,7 @@ def caption_heading(event: TranscriptEvent, transcript: Transcript) -> str:
     return f"{speaker}   {timing}"
 
 
-def edit_adaptation_text(root, current: str, weight: float, apply) -> None:
+def edit_adaptation_text(root, current: str, weight: float, order: int, apply) -> None:
     dialog = tk.Toplevel(root)
     dialog.title("예상 용어 입력")
     dialog.transient(root)
@@ -247,6 +248,10 @@ def edit_adaptation_text(root, current: str, weight: float, apply) -> None:
     weight_value = tk.StringVar(value=str(weight))
     ttk.Spinbox(options, from_=0, to=1, increment=0.05, textvariable=weight_value, width=7).pack(side="right")
     ttk.Label(options, text="LM 가중치 (0~1)").pack(side="right", padx=8)
+    order_choice = ttk.Combobox(options, values=tuple(LM_ORDERS), width=3, state="readonly")
+    order_choice.set(str(order))
+    order_choice.pack(side="right", padx=(0, 8))
+    ttk.Label(options, text="N-gram 차수").pack(side="right", padx=(0, 4))
 
     def confirm():
         text = editor.get("1.0", "end-1c").strip()
@@ -262,7 +267,7 @@ def edit_adaptation_text(root, current: str, weight: float, apply) -> None:
         if not 0 <= value <= 1:
             messagebox.showerror("가중치 입력 오류", "LM 가중치는 0~1 사이 숫자를 입력하세요.", parent=dialog)
             return
-        apply(text, value)
+        apply(text, value, int(order_choice.get()))
         dialog.destroy()
 
     buttons = ttk.Frame(frame, padding=(0, 8, 0, 0))
@@ -371,8 +376,8 @@ def configure_window(root: tk.Tk, settings) -> None:
     loading_models = False
     model_files_ready = False
     loaded_models: LoadedModels | None = None
-    adaptation = (settings.adaptation_text.strip(), settings.lm_weight)
-    loaded_adaptation: tuple[str, float] | None = None
+    adaptation = (settings.adaptation_text.strip(), settings.lm_weight, settings.lm_order)
+    loaded_adaptation: tuple[str, float, int] | None = None
     closing = False
     detected_speakers = set()
     elapsed = 0
@@ -550,13 +555,13 @@ def configure_window(root: tk.Tk, settings) -> None:
         source_button.configure(state="normal" if idle else "disabled")
         adaptation_button.configure(state="normal" if idle else "disabled")
 
-    def set_adaptation_text(text: str, weight: float):
+    def set_adaptation_text(text: str, weight: float, order: int):
         nonlocal adaptation
-        updated = (text, weight)
+        updated = (text, weight, order)
         if updated == adaptation:
             return
         adaptation = updated
-        corpus_status.set(f"텍스트 입력됨 · 가중치 {weight:g}" if text else "예상 용어 미입력")
+        corpus_status.set(f"{order}-gram · 가중치 {weight:g}" if text else "예상 용어 미입력")
         if model_files_ready:
             status.set("모델 로딩 완료 · 시작을 누르세요" if loaded_adaptation == updated else
                        "모델 로딩을 눌러 예상 용어 설정을 적용하세요")
@@ -566,7 +571,7 @@ def configure_window(root: tk.Tk, settings) -> None:
         nonlocal loading_models
         loading_models = True
         requested = adaptation
-        requested_settings = replace(settings, adaptation_text=requested[0], lm_weight=requested[1])
+        requested_settings = replace(settings, adaptation_text=requested[0], lm_weight=requested[1], lm_order=requested[2])
         previous_models = loaded_models
         update_model_controls()
         status.set("모델 불러오는 중…")

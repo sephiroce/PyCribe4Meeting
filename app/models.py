@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 from app.inference import OnnxModel
+from app.kenlm import LM_ORDERS
 
 RATE = 16_000
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,7 @@ class Settings:
     endpoint_seconds: float = 0.65
     adaptation_text: str = ""
     lm_weight: float = 0.15
+    lm_order: int = 3
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
@@ -41,6 +43,8 @@ class Settings:
             raise ValueError("max_speakers는 1~26, threads는 1 이상이어야 합니다.")
         if not isinstance(settings.adaptation_text, str) or not 0 <= settings.lm_weight <= 1:
             raise ValueError("adaptation_text는 문자열이고 lm_weight는 0~1이어야 합니다.")
+        if type(settings.lm_order) is not int or settings.lm_order not in LM_ORDERS:
+            raise ValueError("lm_order는 2~6 사이의 정수여야 합니다.")
         if (
             settings.hop_seconds <= 0
             or settings.lookahead_seconds <= 0
@@ -184,7 +188,7 @@ def load_recognizer(settings: Settings, report=lambda _: None):
         decoder, joiner = build_adapted_models(
             settings.models["decoder"], settings.models["joiner"], settings.models["tokens"],
             settings.adaptation_text, settings.lm_weight, Path(temporary),
-            tokenizer_path=tokenizer if tokenizer.is_file() else None, report=report,
+            tokenizer_path=tokenizer if tokenizer.is_file() else None, order=settings.lm_order, report=report,
         )
         paths.update(decoder=str(decoder), joiner=str(joiner))
         return sherpa_onnx.OnlineRecognizer.from_transducer(
