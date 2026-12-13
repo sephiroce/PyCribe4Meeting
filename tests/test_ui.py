@@ -174,12 +174,17 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
     corpus = '["회의 일정"]'
     loaded = LoadedModels(object(), object(), object())
     adapted = object()
+    base_loads = []
     changes = []
     inputs = []
     next_speaker = Event()
     training = Event()
     allow_finish = Event()
     notices = []
+
+    def load_base(settings, *_args, **_kwargs):
+        base_loads.append((settings.adaptation_text, settings.lm_weight, settings.lm_order))
+        return loaded
 
     def reload_recognizer(settings, report, *, notify):
         changes.append((settings.adaptation_text, settings.lm_weight, settings.lm_order))
@@ -199,22 +204,26 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
 
     monkeypatch.setattr(Settings, "check_files", lambda self, **_: None)
     monkeypatch.setattr(ui, "check_models", lambda *_, **__: [])
-    monkeypatch.setattr(ui, "load_models", lambda *_, **__: loaded)
+    monkeypatch.setattr(ui, "load_models", load_base)
     monkeypatch.setattr(ui, "load_recognizer", reload_recognizer)
     monkeypatch.setattr(ui, "run_session", run)
     monkeypatch.setattr(ui.messagebox, "showwarning", lambda title, message, **_: notices.append((title, message)))
+    monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda *_, **__: False)
     try:
         ui.configure_window(root, Settings({}))
         controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
         caption = next(w for w in widgets(root) if isinstance(w, ui.tk.Text))
+        lm_button = controls["모델 로딩"]
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
+        assert base_loads == [("", 0.15, 3)] and not changes
 
         controls["예상 용어 입력"].invoke()
         dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
         next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text)).insert("1.0", corpus)
         next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Button) and w.cget("text") == "적용").invoke()
         assert controls["시작"].instate(["disabled"])
-        controls["모델 로딩"].invoke()
+        assert lm_button.cget("text") == "LM 적용"
+        lm_button.invoke()
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
         assert changes == [(corpus, 0.15, 3)]
 
@@ -234,7 +243,7 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Combobox)).set("5")
         buttons["적용"].invoke()
         assert controls["시작"].instate(["disabled"])
-        controls["모델 로딩"].invoke()
+        lm_button.invoke()
         wait_until(root, training.is_set)
         assert controls["시작"].instate(["disabled"]) and not notices
         controls["시작"].invoke()
@@ -252,6 +261,23 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         assert "할 거야?\n\n화자 A" in caption.get("1.0", "end")
         controls["시작"].invoke()
         wait_until(root, lambda: controls["시작"].cget("text") == "시작")
+
+        controls["시작"].invoke()
+        wait_until(root, lambda: len(inputs) == 2)
+        assert inputs[1] is inputs[0] and len(changes) == 2 and len(base_loads) == 1
+        controls["시작"].invoke()
+        wait_until(root, lambda: controls["시작"].cget("text") == "시작")
+
+        menu = root.nametowidget(str(root.cget("menu")))
+        model_menu = root.nametowidget(str(menu.entrycget("모델", "menu")))
+        model_menu.invoke("모델 다시 로딩")
+        assert controls["시작"].instate(["disabled"])
+        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
+        assert base_loads == [("", 0.15, 3)] * 2 and len(changes) == 2
+        controls["예상 용어 입력"].invoke()
+        editor = next(w for w in widgets(root) if isinstance(w, ui.tk.Text) and w != caption)
+        assert editor.get("1.0", "end-1c") == ""
+        assert input_file.read_text(encoding="utf-8-sig") == corpus
     finally:
         allow_finish.set()
         next_speaker.set()

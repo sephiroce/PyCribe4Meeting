@@ -285,6 +285,9 @@ def edit_adaptation_text(root, current: str, weight: float, order: int, apply) -
 
 
 def configure_window(root: tk.Tk, settings) -> None:
+    empty_adaptation = ("", settings.lm_weight, settings.lm_order)
+    adaptation = (settings.adaptation_text.strip(), settings.lm_weight, settings.lm_order)
+    settings = replace(settings, adaptation_text="")
     root.title(f"{APP_NAME} · 회의록 속기")
     theme.window_icon(root, default=True)
     width = min(1320, root.winfo_screenwidth() - 48)
@@ -338,7 +341,7 @@ def configure_window(root: tk.Tk, settings) -> None:
     model_buttons.pack(fill="x")
 
     materials = docks.add("회의 자료", 145, side="left", expand=True)
-    corpus_status = tk.StringVar(value="텍스트 입력됨" if settings.adaptation_text.strip() else "예상 용어 미입력")
+    corpus_status = tk.StringVar(value="텍스트 입력됨" if adaptation[0] else "예상 용어 미입력")
     ttk.Label(materials, textvariable=corpus_status, style="Muted.TLabel").pack(anchor="w", padx=12, pady=(8, 5))
     ttk.Button(materials, text="자료 첨부", state="disabled").pack(fill="x", padx=12, pady=(0, 3))
     adaptation_button = ttk.Button(materials, text="예상 용어 입력", command=lambda: edit_adaptation_text(
@@ -390,7 +393,6 @@ def configure_window(root: tk.Tk, settings) -> None:
     if settings.models.get("tokens") == (MODEL_ROOT / BPE_PATH).with_name("tokens.txt"):
         required_paths.add(MODEL_ROOT / BPE_PATH)
     loaded_models: LoadedModels | None = None
-    adaptation = (settings.adaptation_text.strip(), settings.lm_weight, settings.lm_order)
     loaded_adaptation: tuple[str, float, int] | None = None
     closing = False
     detected_speakers = set()
@@ -594,7 +596,8 @@ def configure_window(root: tk.Tk, settings) -> None:
         if not running:
             start.configure(state="normal" if idle and not needs_load else "disabled")
         can_load = model_checks is not None and not required_downloads()
-        load_button.configure(state="normal" if idle and can_load and needs_load else "disabled")
+        load_button.configure(text="모델 로딩" if loaded_models is None else "LM 적용",
+                              state="normal" if idle and can_load and needs_load else "disabled")
         source_button.configure(state="normal" if idle else "disabled")
         adaptation_button.configure(state="normal" if idle else "disabled")
         for item in ("모델 다운로드 및 확인", "모델 다시 로딩"):
@@ -607,9 +610,9 @@ def configure_window(root: tk.Tk, settings) -> None:
             return
         adaptation = updated
         corpus_status.set(f"{order}-gram · 가중치 {weight:g}" if text else "예상 용어 미입력")
-        if model_checks is not None and not required_downloads():
+        if loaded_models is not None:
             status.set("모델 로딩 완료 · 시작을 누르세요" if loaded_adaptation == updated else
-                       "모델 로딩을 눌러 예상 용어 설정을 적용하세요")
+                       "LM 적용을 눌러 예상 용어 설정을 반영하세요")
         update_model_controls()
 
     def begin_model_load():
@@ -646,11 +649,15 @@ def configure_window(root: tk.Tk, settings) -> None:
 
         Thread(target=work, name="ModelLoad", daemon=True).start()
 
-    def begin_model_check():
-        nonlocal model_task_active, model_checks, loaded_models
+    def begin_model_check(*, reset_lm: bool = True):
+        nonlocal model_task_active, model_checks, loaded_models, loaded_adaptation, adaptation
         model_task_active = True
         model_checks = None
         loaded_models = None
+        loaded_adaptation = None
+        if reset_lm:
+            adaptation = empty_adaptation
+            corpus_status.set("예상 용어 미입력")
         update_model_controls()
         show_model_activity("모델 확인 중", "저장된 모델의 SHA-256을 확인하고 있습니다…")
 
@@ -663,6 +670,12 @@ def configure_window(root: tk.Tk, settings) -> None:
                 events.put(("models_checked", (checks, None)))
 
         Thread(target=work, name="ModelCheck", daemon=True).start()
+
+    def load_or_apply_lm():
+        if loaded_models is None:
+            begin_model_check()
+        else:
+            begin_model_load()
 
     def begin_model_task(transfer: bool):
         nonlocal model_task_active
@@ -914,15 +927,18 @@ def configure_window(root: tk.Tk, settings) -> None:
             root.destroy()
 
     def cancel_poll(event):
-        nonlocal poll
+        nonlocal poll, adaptation, loaded_adaptation, loaded_models
         if event.widget == root:
             if poll_id is not None:
                 root.after_cancel(poll_id)
             poll = None
+            adaptation = empty_adaptation
+            loaded_adaptation = None
+            loaded_models = None
 
     source_button = ttk.Button(model_buttons, text="모델 출처", command=show_model_sources)
     source_button.pack(side="left", fill="x", expand=True, padx=(0, 6))
-    load_button = ttk.Button(model_buttons, text="모델 로딩", command=begin_model_load, state="disabled")
+    load_button = ttk.Button(model_buttons, text="모델 로딩", command=load_or_apply_lm, state="disabled")
     load_button.pack(side="left", fill="x", expand=True)
     start = ttk.Button(actions, text="시작", command=control, style="Primary.TButton", width=8)
     pause_button = ttk.Button(actions, text="일시 정지", command=toggle_pause, state="disabled")
@@ -940,7 +956,7 @@ def configure_window(root: tk.Tk, settings) -> None:
     rename_button.pack(side="left", padx=10)
     model_menu.add_command(label="모델 다운로드 및 확인", command=show_model_sources)
     model_menu.add_command(label="모델 다시 로딩", command=begin_model_check)
-    begin_model_check()
+    begin_model_check(reset_lm=False)
     waveform.bind("<Configure>", redraw_timeline)
     timeline.bind("<Configure>", redraw_timeline)
     timeline.bind("<MouseWheel>", lambda event: timeline.yview_scroll(-1 if event.delta > 0 else 1, "units"))
