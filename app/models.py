@@ -192,5 +192,5 @@ def load_recognizer(settings: Settings, report=lambda _: None):
         )
         paths.update(decoder=str(decoder), joiner=str(joiner))
         return sherpa_onnx.OnlineRecognizer.from_transducer(
-            **paths, **options, decoding_method="modified_beam_search",
+            **paths, **options, decoding_method="modified_beam_search", max_active_paths=8,
         )

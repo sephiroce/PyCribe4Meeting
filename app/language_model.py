@@ -1,12 +1,28 @@
-"""Tokenize meeting text and fuse KenLM probabilities into Zipformer's joiner."""
+"""Fuse contextual subword transitions into Zipformer's lexical scores."""
+from dataclasses import dataclass
+from itertools import groupby
 import json
 from pathlib import Path
 import unicodedata
 
 import numpy as np
 
+from app.context_bias import HASH_MODULUS, ContextFst, contextual_phrases
 from app.kenlm import arpa_tables, train_kenlm
 
+KOREAN_POSTPOSITIONS = {"은", "는", "이", "가", "을", "를", "의", "에", "에서", "에게", "께", "과", "와", "으로", "로", "도", "만"}
+MAX_BACKGROUND_LOG_LOSS = 0.18
+
+
+@dataclass(frozen=True)
+class ContextCorpus:
+    text: str
+    terms: tuple[tuple[int, ...], ...]
+    examples: tuple[tuple[int, ...], ...]
+    boundaries: set[int]
+    word_starts: set[int]
+    tokenizer: str
+    skipped: int
 
 def read_corpus_file(path: Path) -> str:
     text = path.read_text(encoding="utf-8-sig")
@@ -69,7 +85,8 @@ def encode_pieces(line: str, pieces: dict[str, int], max_piece: int) -> list[int
     return tokens
 
 
-def tokenized_corpus(tokens_path: Path, text: str, vocab_size: int, *, tokenizer_path: Path | None = None):
+def tokenized_corpus(tokens_path: Path, text: str, vocab_size: int, *,
+                     tokenizer_path: Path | None = None) -> ContextCorpus:
     vocabulary = {}
     for line in tokens_path.read_text(encoding="utf-8-sig").splitlines():
         if line.strip():
@@ -98,23 +115,48 @@ def tokenized_corpus(tokens_path: Path, text: str, vocab_size: int, *, tokenizer
 
         tokenizer_name = "공식 SentencePiece"
 
-    lines = []
-    skipped = 0
-    for line in corpus_lines(text):
+    def tokenize(line):
         words = []
+        skipped = 0
         for word in line.split():
             tokens = encode(word)
             if not tokens or 2 in tokens:
-                if not words or words[-1] != "gap":
-                    words.append("gap")
+                if not words or words[-1] != 2:
+                    words.append(2)
                 skipped += 1
             else:
-                words.extend(map(str, tokens))
-        if any(word != "gap" for word in words):
-            lines.append(" ".join(words))
-    if not lines:
-        raise ValueError("Zipformer 토큰으로 표현할 수 있는 용어나 문장을 입력하세요.")
-    return "\n".join(lines) + "\n", tokenizer_name, skipped
+                words.extend(tokens)
+        return tuple(words), skipped
+
+    lines = corpus_lines(text)
+    source = text.strip().lstrip("\ufeff").lstrip()
+    fields = json.loads(source) if source.startswith("{") else {}
+    explicit = bool(fields.get("terms"))
+    term_lines = corpus_lines(json.dumps(fields["terms"], ensure_ascii=False)) if explicit else lines
+    examples = []
+    skipped = 0
+    for line in lines:
+        words, missing = tokenize(line)
+        skipped += missing
+        if any(word != 2 for word in words):
+            examples.append(words)
+    terms = []
+    for line in term_lines:
+        tokens, _ = tokenize(line)
+        if explicit:
+            if tokens and 2 not in tokens:
+                terms.append(tokens)
+        else:
+            terms.extend(tuple(part) for encodable, part in groupby(tokens, key=lambda token: token != 2) if encodable)
+    if not terms:
+        raise ValueError("Zipformer 토큰으로 표현할 수 있는 보정 용어나 구절을 입력하세요.")
+    kenlm_input = "\n".join(" ".join(str(token) if token != 2 else "gap" for token in line) for line in examples)
+    word_starts = {index for piece, index in pieces.items() if piece.startswith("▁")}
+    boundaries = {index for piece, index in pieces.items()
+                  if piece.startswith("▁") or piece in KOREAN_POSTPOSITIONS
+                  or all(unicodedata.category(char).startswith("P") for char in piece)}
+    return ContextCorpus(kenlm_input + "\n", tuple(dict.fromkeys(terms)), tuple(examples), boundaries,
+                         word_starts, tokenizer_name, skipped)
 
 
 def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Path, text: str,
@@ -137,8 +179,11 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
     if (width <= 0 or acoustic_context <= 0 or vocab_size <= 3 or width != decoder_out.type.tensor_type.shape.dim[1].dim_value
             or min(decoder_opset, joiner_opset) < 13):
         raise ValueError("언어 모델을 적용할 수 있는 Zipformer ONNX 형식이 필요합니다.")
-    corpus, tokenizer_name, skipped = tokenized_corpus(tokens_path, text, vocab_size, tokenizer_path=tokenizer_path)
-    scores = arpa_tables(train_kenlm(corpus, order, output), vocab_size, order, weight)
+    corpus = tokenized_corpus(tokens_path, text, vocab_size, tokenizer_path=tokenizer_path)
+    kenlm = arpa_tables(train_kenlm(corpus.text, order, output), vocab_size, order, 1.0)
+    phrases = contextual_phrases(corpus.terms, corpus.examples, corpus.boundaries, corpus.word_starts,
+                                 kenlm, vocab_size, order, weight)
+    scores = ContextFst(phrases, corpus.boundaries).compile(vocab_size, acoustic_context)
     if len(scores["keys"]) > 2**24:
         raise ValueError("Zipformer에 결합하기에는 KenLM 문맥이 너무 많습니다. 입력을 줄이세요.")
 
@@ -147,35 +192,34 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
 
     node = helper.make_node
     dgraph = decoder.graph
-    history_size = max(acoustic_context, order - 1)
+    history_size = scores["histories"].shape[1]
     acoustic_input = decoder_in.name
     decoder_in.name = "meeting_history"
     decoder_in.type.tensor_type.shape.dim[1].dim_value = history_size
     metadata = {entry.key: entry.value for entry in decoder.metadata_props}
     helper.set_model_props(decoder, {**metadata, "context_size": str(history_size)})
     for name, value in (("meeting_acoustic_start", [history_size - acoustic_context]),
-                        ("meeting_history_end", [history_size]), ("meeting_axis", [1]),
+                        ("meeting_history_end", [history_size]), ("meeting_axis", [1]), ("meeting_suffix_axis", [2]),
                         ("meeting_zero", 0), ("meeting_one", 1), ("meeting_keys", scores["keys"]),
-                        ("meeting_last_row", len(scores["keys"]) - 1)):
+                        ("meeting_last_row", len(scores["keys"]) - 1), ("meeting_hash_size", HASH_MODULUS),
+                        ("meeting_histories", scores["histories"]), ("meeting_coefficients", scores["coefficients"]),
+                        ("meeting_prefixes", scores["length_keys"])):
         initializer(dgraph, name, np.asarray(value, dtype=np.int64))
     dgraph.node.insert(0, node("Slice", [decoder_in.name, "meeting_acoustic_start", "meeting_history_end", "meeting_axis"],
                               [acoustic_input]))
-    # Prefix each history key with a leading 1 so keys for different lengths cannot collide.
-    coefficients = np.zeros((history_size, order - 1), dtype=np.int64)
-    for length in range(1, order):
-        coefficients[-length:, length - 1] = [vocab_size ** power for power in reversed(range(length))]
-    initializer(dgraph, "meeting_coefficients", coefficients)
-    initializer(dgraph, "meeting_prefixes", np.array([vocab_size ** n for n in range(1, order)], dtype=np.int64))
     reduce_inputs = ["meeting_axis"] if decoder_opset >= 18 else []
     reduce_attrs = {} if reduce_inputs else {"axes": [1]}
+    suffix_inputs = ["meeting_suffix_axis"] if decoder_opset >= 18 else []
+    suffix_attrs = {} if suffix_inputs else {"axes": [2]}
     dgraph.node.extend([
         node("Less", [decoder_in.name, "meeting_zero"], ["meeting_padding"]),
         node("Where", ["meeting_padding", "meeting_one", decoder_in.name], ["meeting_token_ids"]),
         node("MatMul", ["meeting_token_ids", "meeting_coefficients"], ["meeting_suffix_codes"]),
-        node("Add", ["meeting_suffix_codes", "meeting_prefixes"], ["meeting_suffix_keys"]),
+        node("Mod", ["meeting_suffix_codes", "meeting_hash_size"], ["meeting_suffix_hashes"]),
+        node("Add", ["meeting_suffix_hashes", "meeting_prefixes"], ["meeting_suffix_keys"]),
         node("Mul", ["meeting_suffix_keys", "meeting_zero"], ["meeting_lower_0"]),
     ])
-    # Binary search every suffix at once, then use the longest matching ARPA context.
+    # Binary search all suffixes and select the longest matching FST state.
     lower = "meeting_lower_0"
     for power in reversed(range((len(scores["keys"]) - 1).bit_length())):
         step = "meeting_step_" + str(power)
@@ -192,7 +236,17 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
         lower = updated
     dgraph.node.extend([
         node("Gather", ["meeting_keys", lower], ["meeting_found_keys"]),
-        node("Equal", ["meeting_found_keys", "meeting_suffix_keys"], ["meeting_exact"]),
+        node("Equal", ["meeting_found_keys", "meeting_suffix_keys"], ["meeting_key_match"]),
+        node("Gather", ["meeting_histories", lower], ["meeting_found_histories"]),
+        node("Unsqueeze", [decoder_in.name, "meeting_axis"], ["meeting_spoken_history"]),
+        node("Equal", ["meeting_found_histories", "meeting_spoken_history"], ["meeting_token_match"]),
+        node("Less", ["meeting_found_histories", "meeting_zero"], ["meeting_stored_padding"]),
+        node("Or", ["meeting_token_match", "meeting_stored_padding"], ["meeting_token_or_padding"]),
+        node("Cast", ["meeting_token_or_padding"], ["meeting_numeric_match"], to=TensorProto.INT64),
+        node("ReduceMin", ["meeting_numeric_match", *suffix_inputs], ["meeting_all_tokens"], keepdims=0,
+             **suffix_attrs),
+        node("Cast", ["meeting_all_tokens"], ["meeting_history_match"], to=TensorProto.BOOL),
+        node("And", ["meeting_key_match", "meeting_history_match"], ["meeting_exact"]),
         node("Where", ["meeting_exact", lower, "meeting_zero"], ["meeting_suffix_rows"]),
         node("ReduceMax", ["meeting_suffix_rows", *reduce_inputs], ["meeting_context_row"], **reduce_attrs),
         node("Cast", ["meeting_context_row"], ["meeting_context_float"], to=TensorProto.FLOAT),
@@ -205,8 +259,11 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
     original_input, original_logits = joiner_in.name, joiner_out.name
     joiner_in.name = "meeting_decoder_in"
     joiner_in.type.tensor_type.shape.dim[1].dim_value = width + 1
-    for name in ("base", "known", "offsets", "context_bias", "indices", "updates"):
+    for name in ("offsets", "pending", "completions", "boundary", "indices", "updates"):
         initializer(jgraph, f"meeting_{name}", scores[name])
+    for name, value in (("meeting_full_strength", 1.0), ("meeting_epsilon", 1e-6),
+                        ("meeting_loss_limit", MAX_BACKGROUND_LOG_LOSS * weight)):
+        initializer(jgraph, name, np.asarray(value, dtype=np.float32))
     for name, value in (
         ("meeting_zero", [0]), ("meeting_width", [width]), ("meeting_axis", [1]), ("meeting_batch_axis", [0]),
         ("meeting_row_column", [width]), ("meeting_low", 0), ("meeting_one", 1),
@@ -233,8 +290,9 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
         node("Add", ["meeting_vocab", "meeting_slots"], ["meeting_scratch_tokens"]),
         node("Where", ["meeting_valid", "meeting_sparse_tokens", "meeting_scratch_tokens"], ["meeting_followers"]),
         node("Gather", ["meeting_updates", "meeting_sparse_positions"], ["meeting_delta"]),
-        node("Gather", ["meeting_context_bias", "meeting_row"], ["meeting_backoff"]),
-        node("Mul", ["meeting_backoff", "meeting_known"], ["meeting_known_backoff"]),
+        node("Gather", ["meeting_pending", "meeting_row"], ["meeting_refund"]),
+        node("Gather", ["meeting_completions", "meeting_row"], ["meeting_complete"]),
+        node("Mul", ["meeting_complete", "meeting_boundary"], ["meeting_confirmed"]),
         node("Shape", [original_logits], ["meeting_shape"]),
         node("Add", ["meeting_vocab", "meeting_max_length"], ["meeting_padded_vocab"]),
         node("Gather", ["meeting_shape", "meeting_batch_axis"], ["meeting_batch"]),
@@ -243,15 +301,25 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
         node("ConstantOfShape", ["meeting_padded_shape"], ["meeting_zeros"]),
         node("ScatterElements", ["meeting_zeros", "meeting_followers", "meeting_delta"], ["meeting_padded_lm"], axis=1),
         node("Slice", ["meeting_padded_lm", "meeting_zero", "meeting_vocab_end", "meeting_axis"], ["meeting_observed_lm"]),
-        node("Add", ["meeting_base", "meeting_known_backoff"], ["meeting_lm_backoff"]),
-        node("Add", ["meeting_lm_backoff", "meeting_observed_lm"], ["meeting_log_lm"]),
-        node("Add", [original_logits, "meeting_log_lm"], ["meeting_biased_logits"]),
-        # Preserve the original lexical probability mass before Sherpa's LogSoftmax.
+        node("Add", ["meeting_confirmed", "meeting_observed_lm"], ["meeting_positive_score"]),
+        node("Sub", ["meeting_positive_score", "meeting_refund"], ["meeting_transition_score"]),
         node("Slice", [original_logits, "meeting_zero", "meeting_words_begin", "meeting_axis"], ["meeting_special"]),
         node("Slice", [original_logits, "meeting_words_begin", "meeting_vocab_end", "meeting_axis"], ["meeting_am_words"]),
-        node("Slice", ["meeting_biased_logits", "meeting_words_begin", "meeting_vocab_end", "meeting_axis"],
-             ["meeting_biased_words"]),
+        node("Slice", ["meeting_positive_score", "meeting_words_begin", "meeting_vocab_end", "meeting_axis"],
+             ["meeting_positive_words"]),
+        node("Add", ["meeting_am_words", "meeting_positive_words"], ["meeting_uncapped_words"]),
         node("ReduceLogSumExp", ["meeting_am_words", *axis_input], ["meeting_am_mass"], **axis_attribute),
+        node("ReduceLogSumExp", ["meeting_uncapped_words", *axis_input], ["meeting_uncapped_mass"], **axis_attribute),
+        node("Sub", ["meeting_uncapped_mass", "meeting_am_mass"], ["meeting_background_loss"]),
+        node("Max", ["meeting_background_loss", "meeting_epsilon"], ["meeting_safe_loss"]),
+        node("Div", ["meeting_loss_limit", "meeting_safe_loss"], ["meeting_allowed_strength"]),
+        node("Min", ["meeting_allowed_strength", "meeting_full_strength"], ["meeting_strength"]),
+        # The log normalizer is convex in strength, so scaling this way caps background loss.
+        node("Slice", ["meeting_transition_score", "meeting_words_begin", "meeting_vocab_end", "meeting_axis"],
+             ["meeting_transition_words"]),
+        node("Mul", ["meeting_transition_words", "meeting_strength"], ["meeting_scaled_score"]),
+        node("Add", ["meeting_am_words", "meeting_scaled_score"], ["meeting_biased_words"]),
+        # Preserve blank, UNK and total lexical probability before Sherpa's LogSoftmax.
         node("ReduceLogSumExp", ["meeting_biased_words", *axis_input], ["meeting_biased_mass"], **axis_attribute),
         node("Sub", ["meeting_am_mass", "meeting_biased_mass"], ["meeting_mass_correction"]),
         node("Add", ["meeting_biased_words", "meeting_mass_correction"], ["meeting_fused_words"]),
@@ -262,6 +330,6 @@ def build_adapted_models(decoder_path: Path, joiner_path: Path, tokens_path: Pat
     for model, path in zip((decoder, joiner), outputs):
         onnx.checker.check_model(model)
         onnx.save(model, path)
-    skipped_message = f" · 분절할 수 없는 단어 {skipped}개 제외" if skipped else ""
-    report(f"KenLM {order}-gram 적용 · {tokenizer_name}{skipped_message}")
+    skipped_message = f" · 분절할 수 없는 단어 {corpus.skipped}개 제외" if corpus.skipped else ""
+    report(f"문맥 FST · KenLM {order}-gram · {corpus.tokenizer}{skipped_message}")
     return outputs
