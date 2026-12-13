@@ -36,6 +36,18 @@ jobs:
       - name: Build KenLM from its pinned source
         shell: msys2 {0}
         run: bash packaging/build-kenlm.sh
+      - name: Train a small model with the Windows executable
+        shell: pwsh
+        run: |
+          $kenlm = (Resolve-Path ".build\kenlm\windows-dist\lmplz.exe").Path
+          $work = Join-Path $env:RUNNER_TEMP "kenlm-한글"
+          $null = New-Item -ItemType Directory -Force -Path $work
+          Set-Location $work
+          Set-Content -LiteralPath "corpus.txt" -Encoding ascii -Value @("3 4 5 6 7 8", "3 4 5 6 7 9")
+          & $kenlm -o 5 -S 64M -T . --discount_fallback --text corpus.txt --arpa meeting.arpa
+          if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath "meeting.arpa" -SimpleMatch "ngram 5=")) {
+            throw "Native KenLM could not train the small corpus."
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: KenLM-Windows-x64

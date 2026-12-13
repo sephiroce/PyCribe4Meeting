@@ -28,14 +28,17 @@ def find_lmplz() -> Path:
 def train_kenlm(corpus: str, order: int, directory: Path) -> Path:
     if order not in LM_ORDERS:
         raise ValueError("KenLM N은 2~6이어야 합니다.")
+    text = directory / "corpus.txt"
     arpa = directory / "meeting.arpa"
-    # Feed and collect through Python's file handles to support Unicode Windows paths.
-    with arpa.open("wb") as output:
-        result = subprocess.run(
-            [str(find_lmplz()), "-o", str(order), "-S", "64M", "-T", ".", "--discount_fallback"],
-            input=corpus.encode("ascii"), stdout=output, stderr=subprocess.PIPE,
-            cwd=directory, creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-        )
+    # KenLM's Windows reader expects an ordinary file at EOF. Relative ASCII
+    # names also work when the user's temporary directory contains Unicode.
+    text.write_bytes(corpus.encode("ascii"))
+    result = subprocess.run(
+        [str(find_lmplz()), "-o", str(order), "-S", "64M", "-T", ".", "--discount_fallback",
+         "--text", text.name, "--arpa", arpa.name],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        cwd=directory, creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
     if result.returncode:
         details = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
         raise ValueError(f"KenLM {order}-gram 학습 실패 · {details[-1] if details else result.returncode}")
