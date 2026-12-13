@@ -165,8 +165,24 @@ def check_models(root: Path = ROOT, *, model: str | None = None) -> list[str]:
 
 
 def install_approved_models(report=print, *, root: Path = ROOT, model: str | None = None,
-                            progress=None) -> None:
+                            progress=None, overwrite: bool = False) -> None:
     files = FILES if model is None else MODELS[model].files
+    if not overwrite:
+        _install_files(files, root, report, progress)
+        return
+
+    root.mkdir(parents=True, exist_ok=True)
+    # Leave the installed model in place until every replacement has been verified.
+    with TemporaryDirectory(dir=root) as temporary:
+        staging = Path(temporary)
+        _install_files(files, staging, report, progress)
+        for file in files:
+            target = root / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            (staging / file).replace(target)
+
+
+def _install_files(files, root: Path, report, progress) -> None:
     for number, file in enumerate(files, 1):
         name = FILES[file].rsplit("/", 1)[-1]
 

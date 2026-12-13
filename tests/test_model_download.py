@@ -121,6 +121,39 @@ def test_bad_digest_leaves_existing_model_in_place(monkeypatch, tmp_path):
     assert model.read_bytes() == b"old-model"
 
 
+@pytest.mark.parametrize("second_valid", [True, False])
+def test_overwrite_stages_every_file_in_the_selected_model(monkeypatch, tmp_path, second_valid):
+    model = "zipformer"
+    files = download.MODELS[model].files
+    expected = {file: file.encode() for file in files}
+    original = dict(expected)
+    original[files[1]] = b"damaged model"
+    for file, content in original.items():
+        target = tmp_path / file
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(content)
+        monkeypatch.setitem(download.CHECKSUMS, file, sha256(expected[file]).hexdigest())
+
+    class Publisher:
+        def open(self, url, timeout):
+            assert all((tmp_path / file).read_bytes() == content for file, content in original.items())
+            file = next(file for file in files if download.FILES[file] == url)
+            requests.append(file)
+            return BytesIO(expected[file] if second_valid or file != files[1] else b"bad download")
+
+    requests = []
+    monkeypatch.setattr(download, "build_opener", lambda _: Publisher())
+    if second_valid:
+        download.install_approved_models(root=tmp_path, model=model, overwrite=True)
+        assert requests == list(files)
+        assert not download.check_models(tmp_path, model=model)
+    else:
+        with pytest.raises(ValueError, match="SHA-256"):
+            download.install_approved_models(root=tmp_path, model=model, overwrite=True)
+        assert requests == list(files[:2])
+        assert all((tmp_path / file).read_bytes() == content for file, content in original.items())
+
+
 @pytest.mark.parametrize("has_length", [True, False])
 def test_transfer_progress_tracks_received_bytes_without_replacing_unverified_files(monkeypatch, tmp_path, has_length):
     model = tmp_path / "model.onnx"

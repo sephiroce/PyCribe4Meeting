@@ -4,6 +4,9 @@ from tkinter import ttk
 
 from app import APP_NAME, ui_theme as theme
 
+SIDE_WIDTHS = {"left": 254, "right": 298}
+ZONE_LABELS = {"left": "왼쪽", "center": "가운데", "right": "오른쪽"}
+
 
 class DockPanels:
     def __init__(self, root: tk.Tk, menu: tk.Menu):
@@ -15,17 +18,18 @@ class DockPanels:
         self.columns = {
             zone: tk.PanedWindow(self.area, orient="vertical", background=theme.BACKGROUND,
                                  borderwidth=0, sashwidth=5, sashrelief="flat")
-            for zone in ("left", "right")
+            for zone in ZONE_LABELS
         }
-        self.area.add(self.columns["left"], width=266, minsize=233, stretch="never")
-        self.area.add(self.columns["right"], minsize=410, stretch="always")
+        self.area.add(self.columns["left"], width=SIDE_WIDTHS["left"], minsize=205, stretch="never")
+        self.area.add(self.columns["center"], minsize=285, stretch="always")
+        self.area.add(self.columns["right"], width=SIDE_WIDTHS["right"], minsize=225, stretch="never")
         self.panels: dict[tk.Frame, tuple[str, int, bool, str]] = {}
         self.locations: dict[tk.Frame, str] = {}
         self.panel_menus: dict[tk.Frame, tk.Menu] = {}
         menu.add_command(label="기본 배치 복원", command=self.reset)
         menu.add_separator()
 
-    def add(self, title: str, height: int, *, expand: bool = False, side: str = "right") -> ttk.Frame:
+    def add(self, title: str, height: int, *, expand: bool = False, side: str = "center") -> ttk.Frame:
         panel = tk.Frame(self.area, background=theme.PANEL)
         self.panels[panel] = (title, height, expand, side)
         self.locations[panel] = side
@@ -39,8 +43,8 @@ class DockPanels:
         self.menu.add_cascade(label=title, menu=panel_menu)
         panel_menu.add_command(label="별도 창으로 분리", command=lambda: self.toggle(panel))
         panel_menu.add_separator()
-        panel_menu.add_command(label="왼쪽에 배치", command=lambda: self.attach(panel, "left"))
-        panel_menu.add_command(label="오른쪽에 배치", command=lambda: self.attach(panel, "right"))
+        for zone, label in ZONE_LABELS.items():
+            panel_menu.add_command(label=f"{label}에 배치", command=lambda side=zone: self.attach(panel, side))
         panel_menu.add_command(label="위로 이동", command=lambda: self.move(panel, -1))
         panel_menu.add_command(label="아래로 이동", command=lambda: self.move(panel, 1))
         self.panel_menus[panel] = panel_menu
@@ -121,4 +125,6 @@ class DockPanels:
     def reset(self) -> None:
         for panel, (_, _, _, side) in self.panels.items():
             self.attach(panel, side)
-        self.area.sash_place(0, 266, 0)
+        right = self.area.winfo_width() - SIDE_WIDTHS["right"] - int(self.area.cget("sashwidth"))
+        self.area.sash_place(1, right, 0)
+        self.area.sash_place(0, SIDE_WIDTHS["left"], 0)

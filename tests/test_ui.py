@@ -41,6 +41,7 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
     prompts = []
     answers = iter((None, False))
     monkeypatch.setattr(ui.messagebox, "askyesnocancel", lambda _title, text, **_: (prompts.append(text), next(answers))[1])
+    monkeypatch.setattr(ui, "check_models", lambda *_, **__: [])
     monkeypatch.setattr(ui, "load_models", lambda *_, **__: loaded)
     from app.audio import Device
 
@@ -71,10 +72,12 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         input_mode, speakers = [widget for widget in widgets(root) if isinstance(widget, ui.ttk.Combobox)]
         caption = next(widget for widget in widgets(root) if isinstance(widget, ui.tk.Text))
         contents = lambda: caption.get("1.0", "end")
-        root.update_idletasks()
+        assert controls["시작"].instate(["disabled"])
+        wait_until(root, lambda: caption.winfo_width() > 1 and input_mode.winfo_width() > 1)
         assert caption.winfo_rootx() > input_mode.winfo_rootx() + input_mode.winfo_width()
         assert not int(root.attributes("-topmost"))
         assert controls["자료 첨부"].instate(["disabled"])
+        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
         assert controls["예상 용어 입력"].instate(["!disabled"])
         device_label = next(widget for widget in widgets(root) if isinstance(widget, ui.ttk.Label)
                             and widget.cget("text") == "Windows 기본 마이크 사용")
@@ -84,9 +87,6 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         speakers.current(3)
         input_mode.current(1)
 
-        assert controls["시작"].instate(["disabled"])
-        controls["모델 로딩"].invoke()
-        wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
         controls["시작"].invoke()
         wait_until(root, lambda: "화자 A   발성 중\n초안" in contents())
         assert controls["전사 편집"].instate(["disabled"])
@@ -193,6 +193,7 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         stop.wait(4)
 
     monkeypatch.setattr(Settings, "check_files", lambda self, **_: None)
+    monkeypatch.setattr(ui, "check_models", lambda *_, **__: [])
     monkeypatch.setattr(ui, "load_models", lambda *_, **__: loaded)
     monkeypatch.setattr(ui, "load_recognizer", reload_recognizer)
     monkeypatch.setattr(ui, "run_session", run)
@@ -201,7 +202,6 @@ def test_adaptation_reloads_only_recognition_and_streams_new_speaker_on_own_line
         ui.configure_window(root, Settings({}))
         controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
         caption = next(w for w in widgets(root) if isinstance(w, ui.tk.Text))
-        controls["모델 로딩"].invoke()
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
 
         controls["예상 용어 입력"].invoke()
@@ -291,6 +291,7 @@ def test_panels_detach_reorder_and_reattach_without_losing_widgets():
     except tk.TclError:
         pytest.skip("This Tk unit test requires a display server such as Xvfb.")
     try:
+        root.geometry("1100x650")
         docks = DockPanels(root, tk.Menu(root))
         captions = docks.add("실시간 전사", 150)
         timeline = docks.add("화자별 발언 구간", 150)
@@ -309,18 +310,33 @@ def test_panels_detach_reorder_and_reattach_without_losing_widgets():
         assert timeline.winfo_toplevel() == root
         docks.attach(second, "left")
         assert docks.panes("left") == (str(second),)
-        assert docks.panes("right") == (str(first),)
+        assert docks.panes("center") == (str(first),)
+        assert docks.panes("right") == ()
+        root.update()
+        right = docks.columns["right"]
+        assert right.winfo_rootx() > docks.columns["center"].winfo_rootx()
+        docks.drop(second, right.winfo_rootx() + right.winfo_width() // 2, right.winfo_rooty() + 50)
+        assert docks.panes("left") == ()
+        assert docks.panes("right") == (str(second),)
+        docks.panel_menus[first].invoke("오른쪽에 배치")
+        assert docks.panes("center") == ()
+        assert docks.panes("right") == (str(second), str(first))
+        docks.move(first, -1)
+        assert docks.panes("right") == (str(first), str(second))
         docks.reset()
         assert docks.panes("left") == ()
-        assert docks.panes("right") == (str(first), str(second))
+        assert docks.panes("center") == (str(first), str(second))
+        assert docks.panes("right") == ()
     finally:
         root.destroy()
 
 
-def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(monkeypatch, tmp_path):
+def test_startup_checks_models_downloads_missing_models_then_loads(monkeypatch, tmp_path):
+    from dataclasses import replace
+
     pytest.importorskip("tkinter")
     from app import ui
-    from scripts.download import FILES, MODELS, TransferProgress
+    from scripts.download import BPE_PATH, FILES, MODELS, TransferProgress
 
     try:
         root = ui.tk.Tk()
@@ -328,26 +344,27 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
         pytest.skip("This Tk unit test requires a display server such as Xvfb.")
 
     accepted = False
-    downloaded = []
+    downloaded = ["pyannote"]
     load_attempts = []
     finish_first_download = Event()
+    finish_load = Event()
+    settings = Settings.load(ui.MODEL_ROOT.parent / "configs/default.json")
+    settings = replace(settings, models={key: tmp_path / path.relative_to(ui.MODEL_ROOT)
+                                         for key, path in settings.models.items()})
     monkeypatch.setattr(ui, "MODEL_ROOT", tmp_path)
     monkeypatch.setattr(ui.messagebox, "askokcancel", lambda *_a, **_kw: accepted)
-
-    def check_files(self):
-        if set(downloaded) != set(MODELS):
-            raise FileNotFoundError
 
     def load(*_, **__):
         load_attempts.append(True)
         if len(load_attempts) == 1:
+            assert finish_load.wait(4)
             raise ValueError("Simulated load failure")
         return object()
 
-    def transfer(report, *, root, model, progress):
-        assert root == tmp_path
+    def transfer(report, *, root, model, progress, overwrite):
+        assert root == tmp_path and overwrite
         progress(TransferProgress("weights.onnx", 1, 1, 1024, 2048))
-        if not downloaded:
+        if model == "campp":
             assert finish_first_download.wait(4)
         downloaded.append(model)
 
@@ -356,23 +373,29 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
     def verify(root, *, model):
         assert root == tmp_path
         checked.append(model)
+        if model == "zipformer" and model not in downloaded:
+            return [BPE_PATH]
         return [] if model in downloaded else list(MODELS[model].files)
 
-    monkeypatch.setattr(Settings, "check_files", check_files)
     monkeypatch.setattr(ui, "install_approved_models", transfer)
     monkeypatch.setattr(ui, "check_models", verify)
     monkeypatch.setattr(ui, "load_models", load)
     try:
-        ui.configure_window(root, Settings({}))
+        ui.configure_window(root, settings)
         controls = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
+        main_menu = root.nametowidget(str(root.cget("menu")))
+        model_menu = root.nametowidget(str(main_menu.entrycget("모델", "menu")))
         assert controls["시작"].instate(["disabled"])
         assert controls["모델 로딩"].instate(["disabled"])
-        controls["모델 출처"].invoke()
+        wait_until(root, lambda: any(isinstance(w, ui.tk.Toplevel) and w.title() == "필요한 모델 다운로드"
+                                     for w in root.winfo_children()))
+        assert checked == list(MODELS) and downloaded == ["pyannote"] and not load_attempts
         dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
         dialog_buttons = {w.cget("text"): w for w in widgets(dialog) if isinstance(w, ui.ttk.Button)}
         bar = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Progressbar))
         assert any(str(tmp_path) in str(w.cget("text")) for w in widgets(dialog) if isinstance(w, ui.ttk.Label))
-        for index, model in enumerate(("campp", "pyannote", "zipformer")):
+        assert {w.cget("value") for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton)} == {"campp", "zipformer"}
+        for index, model in enumerate(("campp", "zipformer")):
             choice = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton) and w.cget("value") == model)
             choice.invoke()
             addresses = next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text)).get("1.0", "end")
@@ -381,32 +404,35 @@ def test_model_review_downloads_one_at_a_time_then_waits_for_explicit_loading(mo
             if index == 0:
                 dialog_buttons["모델 파일 확인"].invoke()
                 wait_until(root, lambda: dialog_buttons["모델 파일 확인"].instate(["!disabled"]))
-                assert checked == ["campp"] and int(bar["value"]) == 0
-                assert not downloaded
+                assert checked == [*MODELS, "campp"] and int(bar["value"]) == 0
+                assert downloaded == ["pyannote"]
                 button.invoke()
-                assert not downloaded
+                assert downloaded == ["pyannote"]
                 accepted = True
             button.invoke()
             if index == 0:
                 wait_until(root, lambda: float(bar["value"]) == 50 and str(bar["mode"]) == "determinate")
                 assert dialog.winfo_exists() and dialog_buttons["닫기"].instate(["disabled"])
                 finish_first_download.set()
-            wait_until(root, lambda: controls["모델 출처"].instate(["!disabled"]))
-            assert dialog.winfo_exists() and float(bar["value"]) == 100
-            assert len(downloaded) == index + 1 and downloaded[-1] == model
+                wait_until(root, lambda: dialog_buttons["선택 모델 다운로드"].instate(["!disabled"]))
+                assert dialog.winfo_exists() and float(bar["value"]) == 100 and not load_attempts
+            wait_until(root, lambda: downloaded[-1] == model)
             assert controls["시작"].instate(["disabled"])
-        assert not load_attempts
-        dialog_buttons["모델 파일 확인"].invoke()
-        wait_until(root, lambda: dialog_buttons["모델 파일 확인"].instate(["!disabled"]))
-        assert checked == ["campp", "zipformer"] and len(downloaded) == 3
-        dialog_buttons["닫기"].invoke()
-        controls["모델 로딩"].invoke()
+        wait_until(root, lambda: bool(load_attempts))
+        assert not dialog.winfo_exists()
+        assert any(isinstance(w, ui.tk.Toplevel) and w.title() == "모델 로딩 중" for w in root.winfo_children())
         assert controls["시작"].instate(["disabled"])
+        finish_load.set()
         wait_until(root, lambda: controls["모델 로딩"].instate(["!disabled"]))
         assert controls["시작"].instate(["disabled"])
-        controls["모델 로딩"].invoke()
+        model_menu.invoke("모델 다시 로딩")
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
-        assert len(load_attempts) == 2
+        assert len(load_attempts) == 2 and not any(isinstance(w, ui.tk.Toplevel) for w in root.winfo_children())
+        model_menu.invoke("모델 다운로드 및 확인")
+        dialog = next(w for w in root.winfo_children() if isinstance(w, ui.tk.Toplevel))
+        assert dialog.title() == "모델 출처"
+        assert {w.cget("value") for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton)} == set(MODELS)
     finally:
         finish_first_download.set()
+        finish_load.set()
         root.destroy()
