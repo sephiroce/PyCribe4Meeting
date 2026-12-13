@@ -139,7 +139,7 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
                 tasks.put(("done", (invalid, None)))
 
         def poll_task():
-            nonlocal busy
+            nonlocal busy, poll_task
             while True:
                 try:
                     kind, item = tasks.get_nowait()
@@ -166,6 +166,7 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
                     busy = False
                     for widget in (*radios, check_button, download_button, close_button):
                         widget.state(["!disabled"])
+                    poll_task = None
                     task_finished(key, error, invalid, transfer, close_dialog)
                     return
 
@@ -303,7 +304,7 @@ def configure_window(root: tk.Tk, settings) -> None:
     root.configure(menu=menu)
     docks = DockPanels(root, layout_menu)
 
-    header = docks.add("세션", 155, side="right")
+    header = docks.add("세션", 220, side="right")
     status = tk.StringVar()
     clock = tk.StringVar(value="00:00:00")
     indicator = ttk.Frame(header, padding=(10, 0))
@@ -311,11 +312,11 @@ def configure_window(root: tk.Tk, settings) -> None:
     ttk.Label(indicator, textvariable=clock, style="Clock.TLabel", width=9).pack(side="left")
     recording = ttk.Label(indicator, text="준비", style="Status.TLabel")
     recording.pack(side="left", padx=(6, 10))
-    status_label = ttk.Label(header, textvariable=status, wraplength=250, style="Muted.TLabel")
-    status_label.pack(fill="x", padx=10, pady=(0, 4))
-    status_label.bind("<Configure>", lambda event: status_label.configure(wraplength=max(80, event.width)))
     actions = ttk.Frame(header, padding=(10, 2))
-    actions.pack(fill="x")
+    actions.pack(side="bottom", fill="x")
+    status_label = ttk.Label(header, textvariable=status, wraplength=250, style="Muted.TLabel")
+    status_label.pack(fill="both", expand=True, padx=10, pady=(0, 4))
+    status_label.bind("<Configure>", lambda event: status_label.configure(wraplength=max(80, event.width)))
 
     panel = docks.add("입력 및 모델", 268, side="left")
     ttk.Label(panel, text="입력 소스").pack(anchor="w", padx=12, pady=(10, 4))
@@ -913,8 +914,11 @@ def configure_window(root: tk.Tk, settings) -> None:
             root.destroy()
 
     def cancel_poll(event):
-        if event.widget == root and poll_id is not None:
-            root.after_cancel(poll_id)
+        nonlocal poll
+        if event.widget == root:
+            if poll_id is not None:
+                root.after_cancel(poll_id)
+            poll = None
 
     source_button = ttk.Button(model_buttons, text="모델 출처", command=show_model_sources)
     source_button.pack(side="left", fill="x", expand=True, padx=(0, 6))

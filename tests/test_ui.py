@@ -75,6 +75,11 @@ def test_caption_window_records_saves_and_preserves_transcript_when_restart_canc
         assert controls["시작"].instate(["disabled"])
         wait_until(root, lambda: caption.winfo_width() > 1 and input_mode.winfo_width() > 1)
         assert caption.winfo_rootx() > input_mode.winfo_rootx() + input_mode.winfo_width()
+        save_button = controls["TXT 저장"]
+        actions = save_button.master
+        assert save_button.winfo_height() >= save_button.winfo_reqheight()
+        assert save_button.winfo_rooty() + save_button.winfo_height() <= actions.winfo_rooty() + actions.winfo_height()
+        assert actions.winfo_rooty() + actions.winfo_height() <= actions.master.winfo_rooty() + actions.master.winfo_height()
         assert not int(root.attributes("-topmost"))
         assert controls["자료 첨부"].instate(["disabled"])
         wait_until(root, lambda: controls["시작"].instate(["!disabled"]))
