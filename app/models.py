@@ -1,5 +1,5 @@
 """Adapters for the local speech models."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 import json
 from pathlib import Path
@@ -52,7 +52,43 @@ class Settings:
             or not 0 < settings.speaker_threshold <= 1
         ):
             raise ValueError("처리 구간, 발화 종료 시간 또는 화자 매칭 기준이 올바르지 않습니다.")
+        if path.resolve() == ROOT / "configs/default.json":
+            settings = settings.with_saved_models()
         return settings
+
+    def active_models(self) -> tuple[str, ...]:
+        from scripts.download import MODELS, ROOT as MODEL_ROOT
+
+        return tuple(key for key, spec in MODELS.items()
+                     if all(self.models.get(slot) == MODEL_ROOT / file for slot, file in spec.paths.items()))
+
+    def with_model(self, key: str) -> "Settings":
+        from scripts.download import MODELS, ROOT as MODEL_ROOT
+
+        paths = {slot: MODEL_ROOT / file for slot, file in MODELS[key].paths.items()}
+        return replace(self, models={**self.models, **paths})
+
+    def with_saved_models(self) -> "Settings":
+        from scripts.download import MODELS, ROOT as MODEL_ROOT
+
+        try:
+            selected = json.loads((MODEL_ROOT / "selection.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return self
+        settings = self
+        if isinstance(selected, list):
+            for key in selected:
+                if isinstance(key, str) and key in MODELS:
+                    settings = settings.with_model(key)
+        return settings
+
+    def save_model_selection(self) -> None:
+        from scripts.download import ROOT as MODEL_ROOT
+
+        with TemporaryDirectory(dir=MODEL_ROOT) as temporary:
+            staged = Path(temporary) / "selection.json"
+            staged.write_text(json.dumps(self.active_models()), encoding="utf-8")
+            staged.replace(MODEL_ROOT / staged.name)
 
     def check_files(self, *, verify_checksum: bool = False,
                     keys: tuple[str, ...] = (*ASR_MODEL_KEYS, "segmentation", "embedding")) -> None:
@@ -128,18 +164,24 @@ class SherpaEmbedding:
         return embedding / norm if np.isfinite(norm) and norm > 0 else None
 
 
-class CamEmbedding(OnnxModel):
-    """Run CAM++ with the same Kaldi features used by Sherpa's extractor."""
+def embedding_name(path: Path | None) -> str:
+    from scripts.download import ERES2NETV2_PATH
+
+    return "ERes2NetV2" if path and path.name == ERES2NETV2_PATH else "CAM++"
+
+
+class SpeakerOnnxEmbedding(OnnxModel):
+    """Run 3D-Speaker embeddings with the same Kaldi features as Sherpa."""
 
     def __init__(self, path: Path, threads: int, device: str, cuda_available: bool, report):
         import kaldi_native_fbank as knf
 
-        super().__init__(path, "CAM++", threads, device, report)
+        super().__init__(path, embedding_name(path), threads, device, report)
         metadata = self.session.get_modelmeta().custom_metadata_map
         if (metadata.get("framework") != "3d-speaker"
                 or metadata.get("feature_normalize_type") != "global-mean"
                 or int(metadata["sample_rate"]) != RATE):
-            raise ValueError("Expected the packaged 16 kHz 3D-Speaker CAM++ model.")
+            raise ValueError("Expected the packaged 16 kHz 3D-Speaker embedding model.")
         self.fbank_type = knf.OnlineFbank
         self.fbank_options = knf.FbankOptions()
         self.fbank_options.frame_opts.snip_edges = False
@@ -178,11 +220,13 @@ def load_recognizer(settings: Settings, report=lambda _: None, *, notify=None):
         return sherpa_onnx.OnlineRecognizer.from_transducer(**paths, **options, decoding_method="greedy_search")
 
     from app.language_model import build_adapted_models
-    from scripts.download import BPE_PATH, CHECKSUMS, ROOT as MODEL_ROOT, matches
+    from scripts.download import CHECKSUMS, ROOT as MODEL_ROOT, matches
 
     tokenizer = settings.models["tokens"].with_name("bpe.model")
-    if tokenizer == MODEL_ROOT / BPE_PATH and tokenizer.exists() and not matches(tokenizer, CHECKSUMS[BPE_PATH]):
-        raise ValueError(f"토크나이저 SHA-256 불일치: {tokenizer}. ‘모델 출처’에서 확인하세요.")
+    if tokenizer.is_relative_to(MODEL_ROOT):
+        expected = CHECKSUMS.get(tokenizer.relative_to(MODEL_ROOT).as_posix())
+        if expected and tokenizer.exists() and not matches(tokenizer, expected):
+            raise ValueError(f"토크나이저 SHA-256 불일치: {tokenizer}. ‘모델 출처’에서 확인하세요.")
 
     with TemporaryDirectory(prefix="pycribe-lm-") as temporary:
         decoder, joiner = build_adapted_models(

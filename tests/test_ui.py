@@ -367,7 +367,7 @@ def test_startup_checks_models_downloads_missing_models_then_loads(monkeypatch, 
 
     pytest.importorskip("tkinter")
     from app import ui
-    from scripts.download import BPE_PATH, FILES, MODELS, TransferProgress
+    from scripts.download import FILES, MODELS, TransferProgress
 
     try:
         root = ui.tk.Tk()
@@ -405,7 +405,7 @@ def test_startup_checks_models_downloads_missing_models_then_loads(monkeypatch, 
         assert root == tmp_path
         checked.append(model)
         if model == "zipformer" and model not in downloaded:
-            return [BPE_PATH]
+            return ["zipformer/bpe.model"]
         return [] if model in downloaded else list(MODELS[model].files)
 
     monkeypatch.setattr(ui, "install_approved_models", transfer)
@@ -425,12 +425,12 @@ def test_startup_checks_models_downloads_missing_models_then_loads(monkeypatch, 
         dialog_buttons = {w.cget("text"): w for w in widgets(dialog) if isinstance(w, ui.ttk.Button)}
         bar = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Progressbar))
         assert any(str(tmp_path) in str(w.cget("text")) for w in widgets(dialog) if isinstance(w, ui.ttk.Label))
-        assert {w.cget("value") for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton)} == {"campp", "zipformer"}
+        assert {w.cget("value") for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton)} == set(MODELS)
         for index, model in enumerate(("campp", "zipformer")):
             choice = next(w for w in widgets(dialog) if isinstance(w, ui.ttk.Radiobutton) and w.cget("value") == model)
             choice.invoke()
             addresses = next(w for w in widgets(dialog) if isinstance(w, ui.tk.Text)).get("1.0", "end")
-            assert all((url in addresses) == (file in MODELS[model].files) for file, url in FILES.items())
+            assert {url for url in FILES.values() if url in addresses} == {FILES[file] for file in MODELS[model].files}
             button = dialog_buttons["선택 모델 다운로드"]
             if index == 0:
                 dialog_buttons["모델 파일 확인"].invoke()
@@ -466,4 +466,56 @@ def test_startup_checks_models_downloads_missing_models_then_loads(monkeypatch, 
     finally:
         finish_first_download.set()
         finish_load.set()
+        root.destroy()
+
+
+def test_startup_can_download_and_use_fp32_without_requiring_the_default_zipformer(monkeypatch, tmp_path):
+    pytest.importorskip("tkinter")
+    from app import ui
+    from scripts import download
+
+    try:
+        root = ui.tk.Tk()
+    except ui.tk.TclError:
+        pytest.skip("This Tk unit test requires a display server.")
+
+    monkeypatch.setattr(download, "ROOT", tmp_path)
+    monkeypatch.setattr(ui, "MODEL_ROOT", tmp_path)
+    monkeypatch.setattr(ui, "list_devices", lambda: [])
+    monkeypatch.setattr(ui, "default_microphone_id", lambda: None)
+    available = {"pyannote", "campp"}
+    approved = []
+    loads = []
+    monkeypatch.setattr(ui, "check_models",
+                        lambda _, *, model: [] if model in available else list(download.MODELS[model].files))
+    monkeypatch.setattr(ui, "load_models", lambda settings, *_, **__: loads.append(settings) or object())
+
+    def install(_, *, model, **kwargs):
+        assert approved
+        available.add(model)
+
+    monkeypatch.setattr(ui, "install_approved_models", install)
+    monkeypatch.setattr(ui.messagebox, "askokcancel", lambda *_, **__: approved.append(True) or True)
+    settings = Settings({})
+    for key in download.DEFAULT_MODELS:
+        settings = settings.with_model(key)
+    try:
+        ui.configure_window(root, settings)
+        wait_until(root, lambda: any(isinstance(w, ui.ttk.Radiobutton) for w in widgets(root)))
+        fp32 = next(w for w in widgets(root) if isinstance(w, ui.ttk.Radiobutton)
+                    and w.cget("value") == "zipformer-fp32")
+        buttons = {w.cget("text"): w for w in widgets(root) if isinstance(w, ui.ttk.Button)}
+        fp32.invoke()
+        assert buttons["선택 모델 사용"].instate(["disabled"])
+        assert buttons["시작"].instate(["disabled"])
+        assert approved == []
+        buttons["선택 모델 다운로드"].invoke()
+        wait_until(root, lambda: buttons["선택 모델 사용"].instate(["!disabled"]))
+        assert available == {"zipformer-fp32", "pyannote", "campp"}
+        buttons["선택 모델 사용"].invoke()
+        wait_until(root, lambda: buttons["시작"].instate(["!disabled"]))
+        assert len(loads) == 1
+        assert loads[0].active_models() == ("zipformer-fp32", "pyannote", "campp")
+        assert settings.with_saved_models() == loads[0]
+    finally:
         root.destroy()

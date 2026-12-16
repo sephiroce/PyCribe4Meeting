@@ -27,15 +27,23 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 | Windows 설치 EXE | 약 50 MiB | — |
 | 앱 및 실행 환경 · CPU 옵션 | 추가 약 100 MiB | 약 480 MiB |
 | 앱 및 실행 환경 · NVIDIA GPU 옵션 | 추가 약 1.9 GiB | 약 3.2 GiB |
-| 별도 승인 모델 파일 7개 | 약 168 MiB | 약 163 MiB |
+| 기본 경량 모델 3개 | 약 168 MiB | 약 163 MiB |
 
 CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패키지 버전에 따라 실제 크기가 달라질 수 있으며, 설치 중에는 임시 공간이 추가로 필요합니다.
 
 ## 모델 다운로드 승인
 
-**필요한 모델 다운로드** 창에는 파일이 누락됐거나 SHA-256이 일치하지 않는 모델만 표시됩니다. 모델을 선택하면 저장 위치, 모델 용량, 배포 페이지와 실제 다운로드 주소가 표시됩니다. **선택 모델 다운로드**를 승인하면 모델 전체를 받고 진행 막대를 표시합니다. 내려받은 파일이 모두 검증되면 해당 모델을 같은 위치에 덮어씁니다. Korean Zipformer에는 전사 파일 4개와 공식 SentencePiece 토크나이저 `bpe.model`이 포함됩니다. 이전 설치에서 `bpe.model`이 빠져 있으면 Korean Zipformer가 다운로드 목록에 표시됩니다.
+**필요한 모델 다운로드** 창은 사용 모델 중 파일이 누락됐거나 SHA-256이 다른 항목을 처음에 선택합니다. 용도별로 기본 경량 모델과 대체 모델을 독립적으로 선택할 수 있습니다.
 
-수동 작업은 상단 **모델** 메뉴에서 할 수 있습니다. **모델 다운로드 및 확인**은 전체 모델을 표시하며, **모델 파일 확인**은 선택한 모델의 SHA-256만 로컬에서 검사합니다. **모델 다시 로딩**은 적용한 예상 용어와 LM을 초기화하고 전체 검사를 거쳐 기본 모델을 엽니다.
+| 용도 | 기본 모델 | 대체 모델 |
+| --- | --- | --- |
+| 한국어 실시간 전사 | Korean Streaming Zipformer INT8 · 약 134.7 MiB | Korean Streaming Zipformer FP32 · 약 300 MiB |
+| 발화 구간 감지 | Pyannote Segmentation 3.0 INT8 · 약 1.5 MiB | Pyannote Segmentation 3.0 FP32 · 약 5.7 MiB |
+| 화자 추적 | CAM++ · 약 27 MiB | ERes2NetV2 · 약 68.1 MiB |
+
+표의 용량은 설치 후 기준입니다. 모델을 선택하면 실제 다운로드 주소와 전송 용량도 표시됩니다. **선택 모델 다운로드**를 승인하면 해당 모델의 전체 파일을 받아 SHA-256을 확인합니다. 기본 모델과 대체 모델은 별도 파일에 저장되어 함께 보관할 수 있습니다. 두 Zipformer 모두 공식 SentencePiece 토크나이저를 포함합니다.
+
+상단 **모델 → 모델 다운로드 및 확인**에서 확인 완료된 대체 모델을 선택하고 **선택 모델 사용**을 누르면 해당 용도의 모델을 바꿉니다. 같은 방법으로 경량 모델로 돌아갈 수 있습니다. 설정은 저장되며, 모델을 바꾸거나 **모델 다시 로딩**을 누르면 예상 용어와 LM을 초기화한 뒤 다시 로딩합니다. **모델 파일 확인**은 선택한 모델의 SHA-256을 로컬에서 검사합니다.
 
 명령줄을 쓸 때는 먼저 주소 목록을 확인합니다. 아래 명령은 설치 경로에서 실행하며, 소스 체크아웃에서는 `.\python\python.exe` 대신 `.\.venv\Scripts\python.exe`를 사용합니다.
 
@@ -45,9 +53,9 @@ CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패
 .\python\python.exe -I -X utf8 scripts\download.py --model zipformer --check
 ```
 
-첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. `--model`은 `zipformer`, `pyannote`, `campp`를 지원합니다. 옵션을 생략하면 세 모델을 대상으로 합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
+첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. `--model`은 기본 모델 `zipformer`, `pyannote`, `campp`와 대체 모델 `zipformer-fp32`, `pyannote-fp32`, `eres2netv2`를 지원합니다. 생략하면 기본 모델 세 개를 대상으로 합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
 
-Korean Zipformer는 Hugging Face에서, Pyannote와 CAM++는 GitHub에서 받습니다. 다운로드는 `huggingface.co`와 `github.com`의 HTTPS 주소에서 시작합니다. Hugging Face의 `us.aws.cdn.hf.co` 같은 공식 전송 호스트는 해당 서비스의 리디렉션에서만 허용합니다. 앱은 출처 화면에 표시된 호스트와 모델의 SHA-256을 확인합니다. [Hugging Face 다운로드 문서](https://huggingface.co/docs/hub/en/models-downloading)
+Zipformer와 Pyannote FP32는 Hugging Face에서 받고, Pyannote INT8과 CAM++, ERes2NetV2는 Sherpa의 GitHub Releases에서 받습니다. 다운로드는 `huggingface.co`와 `github.com`의 HTTPS 주소에서 시작합니다. Hugging Face의 `us.aws.cdn.hf.co` 같은 공식 전송 호스트는 해당 서비스의 리디렉션에서만 허용합니다. 앱은 출처 화면에 표시된 호스트와 모델의 SHA-256을 확인합니다. [Hugging Face 다운로드 문서](https://huggingface.co/docs/hub/en/models-downloading)
 
 ## Windows에서 자막 띄우기
 
@@ -123,7 +131,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 .\.venv\Scripts\python.exe -I scripts\launch.py --wav .\sample.wav --lm-text .\meeting-context.json --lm-order 5 --lm-weight 0.15 --output .\sample.txt
 ```
 
-- 하단 발언 구간 패널과 명령줄의 모델 로드 메시지에서 Pyannote, CAM++, Zipformer의 실제 실행 장치를 확인할 수 있습니다.
+- 하단 발언 구간 패널과 명령줄의 모델 로드 메시지에서 Pyannote, 화자 임베딩 모델과 Zipformer의 실제 실행 장치를 확인할 수 있습니다.
 - `--check-install`은 모델 없이 추론 런타임을 점검합니다. 기본 모델 파일의 무결성은 `scripts/download.py --check`에서 별도로 확인합니다.
 - `configs/default.json`의 `segmentation_device`와 `embedding_device`는 각각 `auto`, `cuda`, `cpu`를 지원합니다. `--config <경로>`로 설정 파일을 선택할 수 있으며 모델 상대 경로는 프로젝트 루트 기준입니다.
 - `--benchmark`는 처리 시간과 RTF, CPU 및 메모리 사용량, 캡처 유실 추정값, 모델별 실행 장치, 화자별 발언 시간을 JSON으로 저장합니다. Windows 드라이버가 앱별 VRAM을 제공하면 최대 관측치도 기록합니다.
@@ -136,7 +144,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 | 발화 구간 및 말 겹침 감지 | sherpa-onnx 배포 pyannote segmentation 3.0 INT8. 짧은 간격으로 이동하는 창의 중앙 구간을 확정합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models), [원본 가중치 MIT](https://huggingface.co/pyannote/segmentation-3.0) |
 | 세션 화자 추적 | CAM++로 목소리 특징을 비교해 시간 창이 바뀌거나 화자가 다시 등장할 때 ID를 유지합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models), [3D-Speaker, Apache-2.0](https://github.com/modelscope/3D-Speaker) |
 
-Zipformer는 CPU에서 실행합니다. Pyannote와 CAM++는 기본으로 CUDA를 우선 사용하고, 초기화나 추론이 실패한 모델은 CPU로 전환합니다. 설정을 `auto`로 변경하면 CPU와 CUDA 추론 속도를 비교해 장치를 선택합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+Zipformer는 CPU에서 실행합니다. Pyannote와 화자 임베딩 모델은 기본으로 CUDA를 우선 사용하고, 초기화나 추론이 실패한 모델은 CPU로 전환합니다. 설정을 `auto`로 변경하면 CPU와 CUDA 추론 속도를 비교해 장치를 선택합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
 ## Windows 유닛 테스트
 

@@ -5,7 +5,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from app.inference import prepare_cuda
-from app.models import RATE, CamEmbedding, PyannoteSegmentation, Settings, SherpaEmbedding, load_recognizer
+from app.models import (
+    RATE, PyannoteSegmentation, Settings, SherpaEmbedding, SpeakerOnnxEmbedding, embedding_name, load_recognizer,
+)
 from app.tracking import UNKNOWN_SPEAKER, SpeakerTracker
 
 MAX_UTTERANCE_SAMPLES = 45 * RATE
@@ -34,7 +36,7 @@ class Utterance:
 @dataclass(frozen=True)
 class LoadedModels:
     segmenter: PyannoteSegmentation
-    embedding: CamEmbedding | SherpaEmbedding
+    embedding: SpeakerOnnxEmbedding | SherpaEmbedding
     recognizer: object
 
 
@@ -45,17 +47,17 @@ def load_models(settings: Settings, report=lambda _: None, *, notify=None) -> Lo
         settings.models["segmentation"], settings.threads, settings.segmentation_device,
         cuda_available, report,
     )
+    embedding_path = settings.models["embedding"]
     embedding = None
     if cuda_available and settings.embedding_device != "cpu":
         try:
-            embedding = CamEmbedding(
-                settings.models["embedding"], settings.threads, settings.embedding_device,
-                cuda_available, report,
+            embedding = SpeakerOnnxEmbedding(
+                embedding_path, settings.threads, settings.embedding_device, cuda_available, report,
             )
         except ValueError as exc:
-            report(f"CAM++: Sherpa CPU 추출기를 사용합니다 · {exc}")
+            report(f"{embedding_name(embedding_path)}: Sherpa CPU 추출기를 사용합니다 · {exc}")
     if embedding is None or embedding.device == "cpu":
-        embedding = SherpaEmbedding(settings.models["embedding"], settings.threads)
+        embedding = SherpaEmbedding(embedding_path, settings.threads)
     if settings.adaptation_text.strip() and settings.lm_weight:
         report("입력한 텍스트로 Zipformer 언어 모델을 만드는 중…")
     return LoadedModels(segmenter, embedding, load_recognizer(settings, report, notify=notify))
@@ -65,6 +67,7 @@ class Transcription:
     def __init__(self, settings: Settings, segmenter, embedding, recognizer, emit, speaker_activity=None):
         self.segmenter = segmenter
         self.recognizer = recognizer
+        self.embedding_name = embedding_name(settings.models.get("embedding"))
         self.emit = emit
         self.speaker_activity = speaker_activity
         self.tracker = SpeakerTracker(embedding, settings.speaker_threshold, settings.max_speakers)
@@ -85,7 +88,7 @@ class Transcription:
     @property
     def devices(self) -> dict[str, str]:
         return {"Pyannote": self.segmenter.device,
-                "CAM++": self.tracker.embedding.device, "Zipformer": "cpu"}
+                self.embedding_name: self.tracker.embedding.device, "Zipformer": "cpu"}
 
     def push(self, audio: np.ndarray) -> None:
         if self.finished:

@@ -19,7 +19,8 @@ def test_cli_lists_sources_before_approval(monkeypatch, capsys, args, interactiv
 
     def confirm(prompt):
         preview = capsys.readouterr().out
-        assert all(url in preview for url in download.FILES.values())
+        assert all(download.FILES[file] in preview for file in download.DEFAULT_FILES)
+        assert download.PYANNOTE_FP32 not in preview
         assert download.MODEL_SIZE_SUMMARY in preview
         return answer
 
@@ -31,7 +32,7 @@ def test_cli_lists_sources_before_approval(monkeypatch, capsys, args, interactiv
     assert bool(calls) is approved
     if not interactive:
         preview = capsys.readouterr().out
-        assert all(url in preview for url in download.FILES.values())
+        assert all(download.FILES[file] in preview for file in download.DEFAULT_FILES)
 
 
 def test_cli_displays_and_approves_only_the_selected_model(monkeypatch, capsys):
@@ -53,7 +54,7 @@ def test_cli_displays_and_approves_only_the_selected_model(monkeypatch, capsys):
     assert calls == ["campp"]
 
 
-@pytest.mark.parametrize("model", ["zipformer", "pyannote", "campp"])
+@pytest.mark.parametrize("model", download.MODELS)
 def test_selected_model_download_does_not_touch_other_models(monkeypatch, tmp_path, model):
     downloads = []
     monkeypatch.setattr(download, "download", lambda url, *_: downloads.append(url))
@@ -79,7 +80,7 @@ def test_rejects_redirect_to_unapproved_host_or_protocol():
 @pytest.mark.parametrize("cdn", ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co"])
 def test_zipformer_accepts_official_hugging_face_cdn_only(cdn):
     redirects = download.PublisherRedirects("huggingface.co")
-    request = Request(next(iter(download.FILES.values())))
+    request = Request(download.FILES[download.DEFAULT_FILES[0]])
     redirect = redirects.redirect_request(request, None, 302, "", {}, f"https://{cdn}/model.onnx")
     assert redirect.host == cdn
     for host in (f"{cdn}.example.net", "unlisted.cdn.hf.co"):
@@ -189,3 +190,20 @@ def test_default_model_is_checked_before_loading(tmp_path, monkeypatch):
     settings.check_files(keys=("tokens",))
     with pytest.raises(ValueError, match="SHA-256"):
         settings.check_files(keys=("tokens",), verify_checksum=True)
+
+
+
+def test_model_choices_are_complete_and_use_separate_paths(monkeypatch, tmp_path):
+    from app.models import ROOT, Settings
+
+    monkeypatch.setattr(download, "ROOT", tmp_path)
+    settings = Settings.load(ROOT / "configs/default.json")
+    settings = Settings({key: tmp_path / path.relative_to(ROOT / "models") for key, path in settings.models.items()})
+    assert settings.active_models() == download.DEFAULT_MODELS
+    alternatives = ("zipformer-fp32", "pyannote-fp32", "eres2netv2")
+    for key in alternatives:
+        settings = settings.with_model(key)
+    assert settings.active_models() == alternatives
+    assert set(download.FILES) == set(download.CHECKSUMS)
+    assert sum(len(spec.files) for spec in download.MODELS.values()) == len(download.FILES)
+    assert {key for key in settings.models} == {"encoder", "decoder", "joiner", "tokens", "segmentation", "embedding"}

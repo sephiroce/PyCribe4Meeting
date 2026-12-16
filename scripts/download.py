@@ -15,26 +15,39 @@ MODEL_SIZE_SUMMARY = "전체 모델 다운로드 약 168 MiB · 설치 후 약 1
 RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 ZIPFORMER_PAGE = "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16"
 ZIPFORMER = f"{ZIPFORMER_PAGE}/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff"
+PYANNOTE_FP32_PAGE = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0"
+PYANNOTE_FP32 = f"{PYANNOTE_FP32_PAGE}/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx"
+EMBEDDING_PAGE = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models#assets"
 SEGMENTATION_PATH = "pyannote/model.int8.onnx"
-BPE_PATH = "zipformer/bpe.model"
+SEGMENTATION_FP32_PATH = "pyannote/model.onnx"
+ERES2NETV2_PATH = "eres2netv2.onnx"
+DEFAULT_MODELS = ("zipformer", "pyannote", "campp")
+
+
+def zipformer_paths(directory: str, precision: str) -> dict[str, str]:
+    return {
+        "encoder": f"{directory}/encoder-epoch-99-avg-1{precision}.onnx",
+        "decoder": f"{directory}/decoder-epoch-99-avg-1.onnx",
+        "joiner": f"{directory}/joiner-epoch-99-avg-1{precision}.onnx",
+        "tokens": f"{directory}/tokens.txt",
+    }
+
+
+ZIPFORMER_SMALL_PATHS = zipformer_paths("zipformer", ".int8")
+ZIPFORMER_FP32_PATHS = zipformer_paths("zipformer-fp32", "")
 FILES = {
-    **{
-        "zipformer/" + name: f"{ZIPFORMER}/{name}"
-        for name in (
-            "encoder-epoch-99-avg-1.int8.onnx",
-            "decoder-epoch-99-avg-1.onnx",
-            "joiner-epoch-99-avg-1.int8.onnx",
-            "tokens.txt",
-        )
-    },
-    BPE_PATH: f"{ZIPFORMER}/bpe.model",
     "campplus.onnx": (
         f"{RELEASE}/speaker-recongition-models/"
         "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
     ),
+    ERES2NETV2_PATH: (
+        f"{RELEASE}/speaker-recongition-models/"
+        "3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
+    ),
     SEGMENTATION_PATH: (
         f"{RELEASE}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
     ),
+    SEGMENTATION_FP32_PATH: PYANNOTE_FP32,
 }
 
 
@@ -42,8 +55,13 @@ FILES = {
 class ModelDownload:
     title: str
     page: str
-    files: tuple[str, ...]
+    paths: dict[str, str]
     size_summary: str
+    extra_files: tuple[str, ...] = ()
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        return (*self.paths.values(), *self.extra_files)
 
 
 @dataclass(frozen=True)
@@ -57,22 +75,32 @@ class TransferProgress:
 
 MODELS = {
     "zipformer": ModelDownload(
-        "Korean Zipformer", ZIPFORMER_PAGE,
-        tuple(file for file in FILES if file.startswith("zipformer/")),
-        "다운로드 약 134.7 MiB · 설치 후 약 134.7 MiB",
+        "Korean Streaming Zipformer INT8", ZIPFORMER_PAGE, ZIPFORMER_SMALL_PATHS,
+        "다운로드 및 설치 약 134.7 MiB", ("zipformer/bpe.model",),
+    ),
+    "zipformer-fp32": ModelDownload(
+        "Korean Streaming Zipformer FP32", ZIPFORMER_PAGE, ZIPFORMER_FP32_PATHS,
+        "다운로드 및 설치 약 300 MiB", ("zipformer-fp32/bpe.model",),
     ),
     "pyannote": ModelDownload(
         "Pyannote Segmentation 3.0 INT8",
         "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models",
-        (SEGMENTATION_PATH,),
-        "다운로드 약 6.6 MiB · 설치 후 약 1.5 MiB",
+        {"segmentation": SEGMENTATION_PATH}, "다운로드 약 6.6 MiB · 설치 후 약 1.5 MiB",
+    ),
+    "pyannote-fp32": ModelDownload(
+        "Pyannote Segmentation 3.0 FP32", PYANNOTE_FP32_PAGE,
+        {"segmentation": SEGMENTATION_FP32_PATH}, "다운로드 및 설치 약 5.7 MiB",
     ),
     "campp": ModelDownload(
-        "CAM++", "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models#assets",
-        ("campplus.onnx",),
-        "다운로드 약 27 MiB · 설치 후 약 27 MiB",
+        "CAM++", EMBEDDING_PAGE, {"embedding": "campplus.onnx"}, "다운로드 및 설치 약 27 MiB",
+    ),
+    "eres2netv2": ModelDownload(
+        "ERes2NetV2", EMBEDDING_PAGE, {"embedding": ERES2NETV2_PATH}, "다운로드 및 설치 약 68.1 MiB",
     ),
 }
+for key in ("zipformer", "zipformer-fp32"):
+    FILES.update({file: f"{ZIPFORMER}/{Path(file).name}" for file in MODELS[key].files})
+DEFAULT_FILES = tuple(file for key in DEFAULT_MODELS for file in MODELS[key].files)
 REDIRECT_HOSTS = {
     "github.com": {"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
     "huggingface.co": {"cas-bridge.xethub.hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.hf.co",
@@ -83,7 +111,14 @@ CHECKSUMS = {
     "zipformer/decoder-epoch-99-avg-1.onnx": "b29cfb4575141e50a30a22b2c4579934f3d4f45b83c9c8c08c3aef5a3fa7abfc",
     "zipformer/joiner-epoch-99-avg-1.int8.onnx": "128b80a66a1f718488af8560f9d15895109b99ff3e573f0a0130e03774ef1ced",
     "zipformer/tokens.txt": "016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668",
-    BPE_PATH: "1491bc92c47dfda4225f5b8930fba3cfa34c3b1ccd25e7d96c630a262f3e918d",
+    "zipformer/bpe.model": "1491bc92c47dfda4225f5b8930fba3cfa34c3b1ccd25e7d96c630a262f3e918d",
+    "zipformer-fp32/encoder-epoch-99-avg-1.onnx": "9d407aec62d2b935168dcb0bdbfe65a26948fbeae95d77bc94e5e6b1c8221717",
+    "zipformer-fp32/decoder-epoch-99-avg-1.onnx": "b29cfb4575141e50a30a22b2c4579934f3d4f45b83c9c8c08c3aef5a3fa7abfc",
+    "zipformer-fp32/joiner-epoch-99-avg-1.onnx": "dffb3a863fddc402920a15e2a1ca9f6f3f7445583718a2bef2006fd6d932d60b",
+    "zipformer-fp32/tokens.txt": "016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668",
+    "zipformer-fp32/bpe.model": "1491bc92c47dfda4225f5b8930fba3cfa34c3b1ccd25e7d96c630a262f3e918d",
+    SEGMENTATION_FP32_PATH: "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+    ERES2NETV2_PATH: "eda0bf86422a9725a3523d5a1d3d75dedf340664e0ba65cfc1c7b2a78b6cf0b5",
     "campplus.onnx": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25",
     "pyannote/model.int8.onnx": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
 }
@@ -108,7 +143,7 @@ class PublisherRedirects(HTTPRedirectHandler):
 
 
 def source_text(model: str | None = None) -> str:
-    selected = MODELS.values() if model is None else (MODELS[model],)
+    selected = tuple(MODELS[key] for key in (DEFAULT_MODELS if model is None else (model,)))
     sections = [
         "\n".join([spec.title, spec.page, *(FILES[file] for file in spec.files)])
         for spec in selected
@@ -160,13 +195,13 @@ def download(url: str, target: Path, expected: str | None, report, progress=None
 
 
 def check_models(root: Path = ROOT, *, model: str | None = None) -> list[str]:
-    files = FILES if model is None else MODELS[model].files
+    files = DEFAULT_FILES if model is None else MODELS[model].files
     return [file for file in files if not matches(root / file, CHECKSUMS[file])]
 
 
 def install_approved_models(report=print, *, root: Path = ROOT, model: str | None = None,
                             progress=None, overwrite: bool = False) -> None:
-    files = FILES if model is None else MODELS[model].files
+    files = DEFAULT_FILES if model is None else MODELS[model].files
     if not overwrite:
         _install_files(files, root, report, progress)
         return
@@ -232,7 +267,7 @@ def main() -> int:
         if invalid:
             print("모델 누락 또는 SHA-256 불일치\n" + "\n".join(invalid), file=sys.stderr)
             return 1
-        label = spec.title if spec else f"모델 파일 {len(FILES)}개"
+        label = spec.title if spec else f"기본 모델 파일 {len(DEFAULT_FILES)}개"
         print(f"{label} SHA-256 확인 완료 · {ROOT}")
         return 0
 

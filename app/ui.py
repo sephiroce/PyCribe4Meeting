@@ -21,7 +21,8 @@ from app.session import Transcript, run_session
 from app.tracking import UNKNOWN_SPEAKER
 from app.ui_timeline import AudioPeaks, caption_time, draw_timeline, speaker_color
 from scripts.download import (
-    BPE_PATH, MODELS, ROOT as MODEL_ROOT, TransferProgress, check_models, install_approved_models, source_text,
+    CHECKSUMS, DEFAULT_MODELS, MODELS, ROOT as MODEL_ROOT, TransferProgress, check_models,
+    install_approved_models, source_text,
 )
 
 RECORDINGS_DIR = Path.home() / "Documents" / APP_NAME / "녹음"
@@ -33,19 +34,18 @@ def launch(settings) -> None:
     root.mainloop()
 
 
-def review_model_sources(root, task_started, task_finished, checks, *, required=()) -> None:
+def review_model_sources(root, task_started, task_finished, use_model, checks, *, active, required=()) -> None:
     dialog = tk.Toplevel(root)
     dialog.title("필요한 모델 다운로드" if required else "모델 출처")
     dialog.transient(root)
-    dialog.minsize(560, 470)
+    dialog.minsize(590, 540)
     body = ttk.Frame(dialog, padding=16)
     body.pack(expand=True, fill="both")
-    prompt = ("다운로드가 필요한 모델입니다. 모델마다 주소를 확인하고 승인하세요." if required else
-              "모델을 선택하고 다운로드 주소를 확인하세요.")
+    prompt = "모델별로 주소를 확인하고 다운로드를 승인하세요. 확인 완료된 모델을 사용 모델로 바꿀 수 있습니다."
     ttk.Label(body, text=prompt, wraplength=520).pack(anchor="w")
     ttk.Label(body, text=f"저장 위치  {MODEL_ROOT}", style="Muted.TLabel", wraplength=520).pack(anchor="w", pady=(3, 6))
-    keys = required or tuple(MODELS)
-    selected = tk.StringVar(value=keys[0])
+    checks = dict(checks)
+    selected = tk.StringVar(value=next(iter(required or active or DEFAULT_MODELS)))
     tasks = SimpleQueue()
     busy = False
     choices = ttk.Frame(body, padding=(0, 6))
@@ -53,14 +53,16 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
     choices.columnconfigure(0, weight=1)
     radios = []
     file_status = {}
-    for row, key in enumerate(keys):
-        spec = MODELS[key]
-        radio = ttk.Radiobutton(choices, text=spec.title, variable=selected, value=key)
+    def file_label(key, result):
+        label = "미확인" if result is None else "다운로드 필요" if result else "확인 완료"
+        return f"사용 모델 · {label}" if key in active else label
+
+    for row, (key, spec) in enumerate(MODELS.items()):
+        title = f"{spec.title} (기본)" if key in DEFAULT_MODELS else spec.title
+        radio = ttk.Radiobutton(choices, text=title, variable=selected, value=key)
         radio.grid(row=row, column=0, sticky="w")
         radios.append(radio)
-        result = checks.get(key)
-        label = "미확인" if result is None else "다운로드 필요" if result else "확인 완료"
-        file_status[key] = tk.StringVar(value=label)
+        file_status[key] = tk.StringVar(value=file_label(key, checks.get(key)))
         ttk.Label(choices, textvariable=file_status[key],
                   style="Muted.TLabel").grid(row=row, column=1, sticky="e", padx=(12, 0))
 
@@ -85,6 +87,11 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
     progressbar = ttk.Progressbar(body, maximum=100, mode="determinate")
     progressbar.pack(fill="x")
 
+    def update_use_button():
+        key = selected.get()
+        ready = not busy and key not in active and checks.get(key) == []
+        use_button.configure(state="normal" if ready else "disabled")
+
     def show_source(*_):
         key = selected.get()
         size.set(MODELS[key].size_summary)
@@ -94,6 +101,7 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
         addresses.configure(state="disabled")
         task_status.set("")
         progressbar.configure(value=0)
+        update_use_button()
 
     def close_dialog():
         if not busy:
@@ -118,6 +126,7 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
         task_status.set(f"{spec.title} · {action} 중…")
         for widget in (*radios, check_button, download_button, close_button):
             widget.state(["disabled"])
+        update_use_button()
         progressbar.configure(mode="indeterminate", value=0)
         progressbar.start(65)
 
@@ -156,14 +165,16 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
                     progressbar.configure(mode="determinate", value=0 if invalid or error else 100)
                     if error is not None:
                         task_status.set(f"{spec.title} · {action} 실패\n{error}")
-                        file_status[key].set("확인 필요")
+                        checks.pop(key, None)
                     elif invalid:
                         task_status.set(f"{spec.title} · 누락 또는 SHA-256 불일치")
-                        file_status[key].set("다운로드 필요")
                     else:
                         task_status.set(f"{spec.title} · {'다운로드 완료' if transfer else '파일 및 SHA-256 확인 완료'}")
-                        file_status[key].set("확인 완료")
+                    if error is None:
+                        checks[key] = invalid
+                    file_status[key].set(file_label(key, checks.get(key)))
                     busy = False
+                    update_use_button()
                     for widget in (*radios, check_button, download_button, close_button):
                         widget.state(["!disabled"])
                     poll_task = None
@@ -192,6 +203,9 @@ def review_model_sources(root, task_started, task_finished, checks, *, required=
     download_button.pack(side="right", padx=6)
     check_button = ttk.Button(actions, text="모델 파일 확인", command=lambda: start_task(selected.get(), transfer=False))
     check_button.pack(side="left")
+    use_button = ttk.Button(actions, text="선택 모델 사용",
+                            command=lambda: use_model(selected.get(), close_dialog))
+    use_button.pack(side="left", padx=(6, 0))
     source_trace = selected.trace_add("write", show_source)
 
     def release_source_trace(event):
@@ -389,9 +403,6 @@ def configure_window(root: tk.Tk, settings) -> None:
     loading_models = False
     model_checks = None
     activity = None
-    required_paths = set(settings.models.values())
-    if settings.models.get("tokens") == (MODEL_ROOT / BPE_PATH).with_name("tokens.txt"):
-        required_paths.add(MODEL_ROOT / BPE_PATH)
     loaded_models: LoadedModels | None = None
     loaded_adaptation: tuple[str, float, int] | None = None
     closing = False
@@ -553,9 +564,19 @@ def configure_window(root: tk.Tk, settings) -> None:
 
         Thread(target=work, name="Transcription", daemon=True).start()
 
+    def required_model_paths():
+        paths = set(settings.models.values())
+        tokens = settings.models.get("tokens")
+        if tokens is not None and tokens.is_relative_to(MODEL_ROOT):
+            tokenizer = tokens.with_name("bpe.model")
+            if tokenizer.relative_to(MODEL_ROOT).as_posix() in CHECKSUMS:
+                paths.add(tokenizer)
+        return paths
+
     def required_downloads():
+        paths = required_model_paths()
         return tuple(key for key, invalid in (model_checks or {}).items()
-                     if any(MODEL_ROOT / file in required_paths for file in invalid))
+                     if any(MODEL_ROOT / file in paths for file in invalid))
 
     def show_model_activity(title, message):
         nonlocal activity
@@ -588,7 +609,8 @@ def configure_window(root: tk.Tk, settings) -> None:
         activity = None
 
     def show_model_sources(*, required=()):
-        review_model_sources(root, begin_model_task, finish_model_task, model_checks or {}, required=required)
+        review_model_sources(root, begin_model_task, finish_model_task, use_selected_model, model_checks or {},
+                             active=settings.active_models(), required=required)
 
     def update_model_controls():
         idle = not (running or model_task_active or loading_models)
@@ -671,6 +693,18 @@ def configure_window(root: tk.Tk, settings) -> None:
 
         Thread(target=work, name="ModelCheck", daemon=True).start()
 
+    def use_selected_model(key, close_dialog):
+        nonlocal settings
+        updated = settings.with_model(key)
+        try:
+            updated.save_model_selection()
+        except OSError as exc:
+            messagebox.showerror("모델 선택 저장 오류", str(exc), parent=root)
+            return
+        settings = updated
+        close_dialog()
+        begin_model_check()
+
     def load_or_apply_lm():
         if loaded_models is None:
             begin_model_check()
@@ -693,7 +727,8 @@ def configure_window(root: tk.Tk, settings) -> None:
             if model_checks is None:
                 model_checks = {}
             model_checks[model] = invalid
-            if (transfer or invalid) and any(MODEL_ROOT / file in required_paths for file in MODELS[model].files):
+            paths = required_model_paths()
+            if (transfer or invalid) and any(MODEL_ROOT / file in paths for file in MODELS[model].files):
                 loaded_models = None
         if closing:
             close_dialog()

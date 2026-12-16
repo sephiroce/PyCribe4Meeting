@@ -97,7 +97,7 @@ Function SetupWelcome
     SendMessage $0 ${WM_SETFONT} $SetupHeadingFont 1
     !insertmacro SetupLabel 42u 17u "설치 파일 약 50 MiB" "${SETUP_BLUE}"
     !insertmacro SetupLabel 62u 20u "설치 후 CPU 약 ${CPU_INSTALL_SIZE}   /   GPU 약 ${GPU_INSTALL_SIZE}" "${SETUP_TEXT}"
-    !insertmacro SetupLabel 88u 33u "음성 모델은 별도입니다. 앱에서 다운로드를 승인하면 설치 후 약 ${MODEL_INSTALL_SIZE}를 사용합니다." "${SETUP_MUTED}"
+    !insertmacro SetupLabel 88u 33u "음성 모델은 앱에서 내려받습니다. 기본 경량 모델의 설치 용량은 약 ${MODEL_INSTALL_SIZE}입니다." "${SETUP_MUTED}"
     !insertmacro SetupLabel 125u 20u "설치 중에는 임시 저장 공간이 더 필요할 수 있습니다." "${SETUP_MUTED}"
     nsDialogs::Show
 FunctionEnd
