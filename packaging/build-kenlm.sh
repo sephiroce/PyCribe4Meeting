@@ -6,8 +6,11 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 kenlm="$root/third_party/kenlm"
 work="$root/.build/kenlm"
-test -f "$kenlm/CMakeLists.txt" || { echo 'Initialize the KenLM submodule before building.' >&2; exit 1; }
-revision="$(git -C "$kenlm" rev-parse HEAD)"
+revision="$(git -C "$root" rev-parse --verify :third_party/kenlm)"
+if [[ ! -f "$kenlm/CMakeLists.txt" || "$(git -C "$kenlm" rev-parse HEAD)" != "$revision" ]]; then
+    echo 'Check out the pinned KenLM submodule revision. See README.md.' >&2
+    exit 1
+fi
 archive="$work/source-$revision.tar.gz"
 source="$work/windows-source-$revision"
 build="$work/windows-build-$revision"

@@ -53,7 +53,7 @@ CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패
 .\python\python.exe -I -X utf8 scripts\download.py --model zipformer --check
 ```
 
-첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. `--model`은 기본 모델 `zipformer`, `pyannote`, `campp`와 대체 모델 `zipformer-fp32`, `pyannote-fp32`, `eres2netv2`를 지원합니다. 생략하면 기본 모델 세 개를 대상으로 합니다. Linux에서는 `./scripts/download.sh`에 같은 옵션을 사용합니다.
+첫 번째 명령은 주소만 표시합니다. `--download`는 주소를 다시 표시한 뒤 대화형 터미널에 `OK`를 입력해야 진행합니다. `--check`는 로컬 파일의 SHA-256만 검사합니다. `--model`은 기본 모델 `zipformer`, `pyannote`, `campp`와 대체 모델 `zipformer-fp32`, `pyannote-fp32`, `eres2netv2`를 지원합니다. 생략하면 기본 모델 세 개를 대상으로 합니다.
 
 Zipformer와 Pyannote FP32는 Hugging Face에서 받고, Pyannote INT8과 CAM++, ERes2NetV2는 Sherpa의 GitHub Releases에서 받습니다. 다운로드는 `huggingface.co`와 `github.com`의 HTTPS 주소에서 시작합니다. Hugging Face의 `us.aws.cdn.hf.co` 같은 공식 전송 호스트는 해당 서비스의 리디렉션에서만 허용합니다. 앱은 출처 화면에 표시된 호스트와 모델의 SHA-256을 확인합니다. [Hugging Face 다운로드 문서](https://huggingface.co/docs/hub/en/models-downloading)
 
@@ -157,13 +157,34 @@ Windows PowerShell에서 소스 설치를 마친 뒤 실행합니다. 오디오 
 
 ## Windows 설치 파일 빌드
 
-Git for Windows가 있는 Windows PowerShell에서 프로젝트 루트로 이동해 실행합니다. 일반 사용자 권한으로 빌드할 수 있습니다.
+Windows 11 x64에서 아래 항목을 한 번 준비합니다. 빌드 스크립트는 준비된 파일과 도구를 확인한 뒤 컴파일과 패키징을 실행합니다.
+
+1. **Git for Windows x64** 설치 프로그램을 실행합니다. 설치 후 새 PowerShell에서 `git --version`으로 확인합니다. [Git 공식 다운로드](https://git-scm.com/install/windows)
+2. **MSYS2 x64**를 기본 경로 `C:\msys64`에 설치하고 시작 메뉴에서 **MSYS2 UCRT64**를 엽니다. `pacman -Syu`를 실행합니다. 창을 닫으라는 안내가 나오면 같은 UCRT64 창을 다시 열고 `pacman -Syu`를 다시 실행합니다. [MSYS2 공식 설치 안내](https://www.msys2.org/docs/installer/) · [업데이트 안내](https://www.msys2.org/docs/updating/)
+3. **MSYS2 UCRT64** 창에서 Git, GCC, Boost, CMake, Ninja, NSIS 패키지를 설치합니다. [MSYS2 패키지 목록](https://packages.msys2.org/) · [NSIS UCRT64 패키지](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-nsis)
+
+   ```bash
+   pacman -S --needed git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-boost \
+       mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-nsis
+   ```
+
+4. Windows PowerShell에서 프로젝트와 고정된 KenLM 소스를 받습니다. 이미 복제한 폴더에서는 프로젝트 루트에서 `git submodule update --init -- third_party/kenlm`을 실행합니다. [KenLM 공식 저장소](https://github.com/kpu/kenlm)
+
+   ```powershell
+   git clone --recurse-submodules https://github.com/sephiroce/PyCribe4Meeting.git
+   cd PyCribe4Meeting
+   New-Item -ItemType Directory -Force .\.build\windows
+   ```
+
+5. **설치 EXE에 포함할 Windows Python 아카이브**를 받아 프로젝트의 `.build\windows\python-windows-x64.tar.gz`에 저장합니다. 내려받은 파일 이름만 바꾸고 압축은 그대로 둡니다. 빌드 시 SHA-256 `3e4a35e3c238e5090d36bf95c041d9052bc82d6e298cb912ba7f70f6c66cf81a`을 확인합니다. [Python 3.11.18 Windows x64 아카이브](https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.11.18%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz)
+
+모든 준비를 마치면 프로젝트 루트의 **Windows PowerShell**에서 빌드합니다.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
 ```
 
-스크립트는 공식 KenLM 저장소를 가리키는 [KenLM 서브모듈](third_party/kenlm)의 고정된 커밋을 받아 컴파일합니다. MSYS2 UCRT64와 NSIS, Windows용 Python 런타임은 `.build/windows`에 준비합니다. Windows 설치 파일 `dist/PyCribe4Meeting-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. GitHub Actions도 Windows에서 컴파일과 패키징, 실제 설치, 시작 메뉴 바로 가기, 5-gram 학습을 확인합니다. [KenLM 공식 저장소](https://github.com/kpu/kenlm) · [MSYS2](https://www.msys2.org/) · [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
+MSYS2를 다른 위치에 설치했다면 명령 끝에 `-MsysRoot "D:\msys64"`를 붙입니다. 결과는 `dist\PyCribe4Meeting-Setup-x64.exe`와 같은 이름의 `.sha256` 파일입니다. GitHub Actions는 Windows 빌드 환경을 별도로 준비해 같은 스크립트로 컴파일하고 설치까지 검사합니다.
 
 Windows 실기에서는 입력 전환, 짧은 맞장구, 화자 전환 정확도, 캡처 유실, RTX 3050 8GB의 60분 안정성을 각각 점검합니다. 정량 평가 항목은 [Work.md](Work.md)에 있습니다.
 
