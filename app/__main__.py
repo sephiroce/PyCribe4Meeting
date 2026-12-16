@@ -1,6 +1,5 @@
 import argparse
-from dataclasses import asdict, replace
-import json
+from dataclasses import replace
 from pathlib import Path
 import signal
 import sys
@@ -119,9 +118,7 @@ def main() -> int:
         if args.record:
             print(f"녹음 저장 · {args.record.resolve()}")
         if args.benchmark:
-            measurements = asdict(result)
-            measurements["rtf"] = result.rtf
-            args.benchmark.write_text(json.dumps(measurements, indent=2), encoding="utf-8")
+            result.save(args.benchmark)
         return 0
     except Exception as exc:
         if args.ui and sys.stderr is None and sys.platform == "win32":

@@ -53,3 +53,20 @@ def test_speaking_times_are_saved_without_per_utterance_timestamps(tmp_path):
         "화자별 발언 시간", "A: 1분 05초", "B: 0분 13초",
     ]
     assert not transcript.has_unsaved
+
+
+
+def test_xrt_is_saved_with_model_and_processing_details(tmp_path):
+    import json
+
+    from app.session import Metrics
+
+    result = Metrics(5, 4, 1, 0, 0, 18, 90, 42, None,
+                     {"ERes2NetV2": "cuda"}, {"A": 2.5},
+                     model_choices=("zipformer", "pyannote", "eres2netv2"))
+    path = tmp_path / "recording.metrics.json"
+    result.save(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["rtf"] == 0.25
+    assert data["devices"] == {"ERes2NetV2": "cuda"}
+    assert data["model_choices"][-1] == "eres2netv2"

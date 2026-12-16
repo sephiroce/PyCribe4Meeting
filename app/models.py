@@ -76,6 +76,11 @@ class Settings:
         except (OSError, ValueError):
             return self
         settings = self
+        if isinstance(selected, dict):
+            device = selected.get("device")
+            if device in ("cpu", "cuda"):
+                settings = replace(settings, segmentation_device=device, embedding_device=device)
+            selected = selected.get("models")
         if isinstance(selected, list):
             for key in selected:
                 if isinstance(key, str) and key in MODELS:
@@ -87,7 +92,8 @@ class Settings:
 
         with TemporaryDirectory(dir=MODEL_ROOT) as temporary:
             staged = Path(temporary) / "selection.json"
-            staged.write_text(json.dumps(self.active_models()), encoding="utf-8")
+            device = "cpu" if {self.segmentation_device, self.embedding_device} == {"cpu"} else "cuda"
+            staged.write_text(json.dumps({"models": self.active_models(), "device": device}), encoding="utf-8")
             staged.replace(MODEL_ROOT / staged.name)
 
     def check_files(self, *, verify_checksum: bool = False,

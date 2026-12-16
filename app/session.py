@@ -1,6 +1,7 @@
 """Shared session runner and transcript storage for the CLI and caption window."""
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from itertools import groupby
+import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -108,10 +109,15 @@ class Metrics:
     devices: dict[str, str]
     speaker_seconds: dict[str, float]
     pending_seconds: float = 0.0
+    model_choices: tuple[str, ...] = ()
 
     @property
     def rtf(self) -> float:
         return self.processing_seconds / self.audio_seconds if self.audio_seconds else 0.0
+
+    def save(self, path: Path) -> None:
+        stats = {**asdict(self), "rtf": self.rtf}
+        path.write_text(json.dumps(stats, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def gpu_metrics() -> tuple[int | None, float | None]:
@@ -170,6 +176,7 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
     capture_frames = 0
     inference, peak_rss = 0.0, 0.0
     peak_vram = None
+    model_choices = settings.active_models()
 
     def snapshot():
         nonlocal peak_rss, peak_vram
@@ -183,7 +190,7 @@ def run_session(settings: Settings, stop: Event, emit, report, metrics,
             pipeline.overlap_samples / RATE, source.dropped if source else 0,
             process.cpu_percent(), peak_rss, utilization, peak_vram, devices,
             {speaker: samples / RATE for speaker, samples in sorted(pipeline.speaker_samples.items())},
-            source.buffer.frames / RATE if source else 0,
+            source.buffer.frames / RATE if source else 0, model_choices,
         )
 
     try:

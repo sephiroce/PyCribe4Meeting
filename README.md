@@ -11,7 +11,7 @@ Windows 11에서 PC의 시스템 소리나 Windows 기본 마이크의 한국어
 1. **Windows 11 x64**와 [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)가 필요합니다. RTX 3050을 사용할 경우 CUDA 12 계열을 지원하는 NVIDIA 드라이버를 준비합니다. [ONNX Runtime CUDA 요구사항](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 2. [GitHub Releases](https://github.com/sephiroce/PyCribe4Meeting/releases/latest)에서 `PyCribe4Meeting-Setup-x64.exe`를 받습니다. 같은 곳의 `.sha256` 파일로 설치 파일의 SHA-256을 확인할 수 있습니다.
 3. `PyCribe4Meeting-Setup-x64.exe`를 실행합니다. 설치 마법사는 CUDA 12를 지원하는 NVIDIA 드라이버를 감지하면 **NVIDIA GPU 가속**을 기본 선택합니다. 현재 드라이버와 선택한 환경의 예상 용량을 확인할 수 있습니다. Python이 포함되어 있으며 설치 중에 실행 환경에 필요한 패키지를 받습니다. [NVIDIA CUDA 12 호환 드라이버](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/)
-4. 시작 메뉴에서 **PyCribe4Meeting**을 열면 앱이 모델의 SHA-256을 검사합니다. **필요한 모델 다운로드**가 뜨면 목록에서 모델을 하나씩 선택해 배포 주소를 검토하고 다운로드를 승인합니다.
+4. 시작 메뉴에서 **PyCribe4Meeting**을 열면 앱이 모델의 SHA-256을 검사합니다. **필요한 모델 다운로드**가 뜨면 항목마다 모델 하나를 체크하고 배포 주소를 확인한 뒤 **선택 모델 일괄 다운로드**를 승인합니다.
 5. 모델이 모두 준비되면 **모델 로딩 중** 창이 뜹니다. 로딩이 완료되면 창이 닫히고 **시작**이 활성화됩니다.
 
 설치 위치는 `%LOCALAPPDATA%\Programs\VerbatimTranscript`입니다. Windows 설정의 **설치된 앱**에서 버전을 확인하거나 제거할 수 있습니다. 이전 설치본에서 업데이트하면 기존 모델 파일을 유지합니다.
@@ -33,7 +33,7 @@ CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패
 
 ## 모델 다운로드 승인
 
-**필요한 모델 다운로드** 창은 사용 모델 중 파일이 누락됐거나 SHA-256이 다른 항목을 처음에 선택합니다. 용도별로 기본 경량 모델과 대체 모델을 독립적으로 선택할 수 있습니다.
+**필요한 모델 다운로드** 창은 사용 중인 구성을 기준으로 파일 누락이나 SHA-256 불일치를 표시합니다. 전사·발화 구간 감지·화자 추적 항목마다 체크박스로 모델 하나씩을 선택합니다. 첫 실행은 기본 경량 모델 세 개가 선택됩니다.
 
 | 용도 | 기본 모델 | 대체 모델 |
 | --- | --- | --- |
@@ -41,9 +41,9 @@ CPU와 GPU 중 선택한 앱 용량에 모델 용량을 더하면 됩니다. 패
 | 발화 구간 감지 | Pyannote Segmentation 3.0 INT8 · 약 1.5 MiB | Pyannote Segmentation 3.0 FP32 · 약 5.7 MiB |
 | 화자 추적 | CAM++ · 약 27 MiB | ERes2NetV2 · 약 68.1 MiB |
 
-표의 용량은 설치 후 기준입니다. 모델을 선택하면 실제 다운로드 주소와 전송 용량도 표시됩니다. **선택 모델 다운로드**를 승인하면 해당 모델의 전체 파일을 받아 SHA-256을 확인합니다. 기본 모델과 대체 모델은 별도 파일에 저장되어 함께 보관할 수 있습니다. 두 Zipformer 모두 공식 SentencePiece 토크나이저를 포함합니다.
+표의 용량은 설치 후 기준입니다. 모델을 선택하면 실제 다운로드 주소와 전송 용량도 표시됩니다. **선택 모델 일괄 다운로드**를 승인하면 선택한 모델 중 준비가 필요한 항목을 받아 SHA-256을 확인하고 선택 구성을 로딩합니다. 기본 모델과 대체 모델은 별도 파일에 저장되어 함께 보관할 수 있습니다. 두 Zipformer 모두 공식 SentencePiece 토크나이저를 포함합니다.
 
-상단 **모델 → 모델 다운로드 및 확인**에서 확인 완료된 대체 모델을 선택하고 **선택 모델 사용**을 누르면 해당 용도의 모델을 바꿉니다. 같은 방법으로 경량 모델로 돌아갈 수 있습니다. 설정은 저장되며, 모델을 바꾸거나 **모델 다시 로딩**을 누르면 예상 용어와 LM을 초기화한 뒤 다시 로딩합니다. **모델 파일 확인**은 선택한 모델의 SHA-256을 로컬에서 검사합니다.
+상단 **모델 → 모델 다운로드 및 확인**에서 모델 조합과 화자 분석 장치(**CPU** 또는 **GPU 우선**)를 바꿀 수 있습니다. 이미 받은 조합은 **선택 구성 사용**으로 즉시 적용합니다. 모델과 장치 선택은 다음 실행에도 유지됩니다. Zipformer는 CPU에서 실행합니다. GPU 우선은 Pyannote와 CAM++ 또는 ERes2NetV2에 적용되며, CUDA를 사용할 수 없는 모델은 CPU로 전환됩니다. 구성 변경이나 **모델 다시 로딩**은 예상 용어와 LM을 초기화합니다. **선택 모델 확인**은 로컬 SHA-256만 검사합니다.
 
 명령줄을 쓸 때는 먼저 주소 목록을 확인합니다. 아래 명령은 설치 경로에서 실행하며, 소스 체크아웃에서는 `.\python\python.exe` 대신 `.\.venv\Scripts\python.exe`를 사용합니다.
 
@@ -132,6 +132,7 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 ```
 
 - 하단 발언 구간 패널과 명령줄의 모델 로드 메시지에서 Pyannote, 화자 임베딩 모델과 Zipformer의 실제 실행 장치를 확인할 수 있습니다.
+- 하단 패널에 xRT를 표시하고, GUI 녹음이 끝나면 같은 이름의 `.metrics.json`에 저장합니다. JSON의 `rtf`는 실제 처리 시간 ÷ 처리한 오디오 길이입니다. 예를 들어 0.25면 오디오 1초를 처리하는 데 약 0.25초가 걸린 것입니다. 모델 로딩과 입력 대기 시간은 제외됩니다.
 - `--check-install`은 모델 없이 추론 런타임을 점검합니다. 기본 모델 파일의 무결성은 `scripts/download.py --check`에서 별도로 확인합니다.
 - `configs/default.json`의 `segmentation_device`와 `embedding_device`는 각각 `auto`, `cuda`, `cpu`를 지원합니다. `--config <경로>`로 설정 파일을 선택할 수 있으며 모델 상대 경로는 프로젝트 루트 기준입니다.
 - `--benchmark`는 처리 시간과 RTF, CPU 및 메모리 사용량, 캡처 유실 추정값, 모델별 실행 장치, 화자별 발언 시간을 JSON으로 저장합니다. Windows 드라이버가 앱별 VRAM을 제공하면 최대 관측치도 기록합니다.
@@ -142,9 +143,9 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 | --- | --- | --- |
 | 한국어 스트리밍 전사 | sherpa-onnx Korean Zipformer. CPU에서 INT8 인코더·조이너와 FP32 디코더를 공유하고 화자별 상태를 유지합니다. | [공식 모델 카드, Apache-2.0](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16) |
 | 발화 구간 및 말 겹침 감지 | sherpa-onnx 배포 pyannote segmentation 3.0 INT8. 짧은 간격으로 이동하는 창의 중앙 구간을 확정합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models), [원본 가중치 MIT](https://huggingface.co/pyannote/segmentation-3.0) |
-| 세션 화자 추적 | CAM++로 목소리 특징을 비교해 시간 창이 바뀌거나 화자가 다시 등장할 때 ID를 유지합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models), [3D-Speaker, Apache-2.0](https://github.com/modelscope/3D-Speaker) |
+| 세션 화자 추적 | CAM++ 또는 ERes2NetV2가 목소리 특징을 비교해 화자 ID를 유지합니다. 새 화자를 추가할 때는 유효한 임베딩을 확인하고, 첫 화자 이후에는 연속된 단독 발화가 0.6초 이상인 구간을 사용합니다. | [sherpa-onnx 배포](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models), [3D-Speaker, Apache-2.0](https://github.com/modelscope/3D-Speaker) |
 
-Zipformer는 CPU에서 실행합니다. Pyannote와 화자 임베딩 모델은 기본으로 CUDA를 우선 사용하고, 초기화나 추론이 실패한 모델은 CPU로 전환합니다. 설정을 `auto`로 변경하면 CPU와 CUDA 추론 속도를 비교해 장치를 선택합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+Zipformer는 CPU에서 실행합니다. Pyannote와 화자 임베딩 모델은 기본으로 CUDA를 우선 사용하고, 초기화나 추론이 실패한 모델은 CPU로 전환합니다. 기본 설정 파일의 장치를 `auto`로 변경하면 CPU와 CUDA 추론 속도를 비교해 장치를 선택합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
 ## Windows 유닛 테스트
 

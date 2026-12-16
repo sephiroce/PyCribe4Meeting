@@ -5,6 +5,8 @@ from scipy.optimize import linear_sum_assignment
 from app.models import RATE
 
 UNKNOWN_SPEAKER = "미확정"
+NEW_SPEAKER_SOLO = 3 * RATE // 5
+BRIEF_GAP = RATE // 4
 
 
 class SpeakerTracker:
@@ -27,9 +29,10 @@ class SpeakerTracker:
         solo = activity.sum(axis=1) == 1
         for row, track in enumerate(tracks):
             mask = activity[:, track]
-            clean = audio[mask & solo]
+            exclusive = mask & solo
+            clean = audio[exclusive]
             vector = self.embedding(clean[-3 * RATE:])
-            profiles[track] = vector, bool(len(clean))
+            profiles[track] = vector, exclusive
             for col, name in enumerate(old_ids):
                 similarity = self.similarity(vector, self.profiles.get(name))
                 if similarity >= self.threshold:
@@ -45,10 +48,11 @@ class SpeakerTracker:
         order = sorted(zip(rows, cols), key=lambda pair: np.argmax(activity[region, tracks[pair[0]]]))
         for row, col in order:
             track = int(tracks[row])
-            vector, has_solo = profiles[track]
+            vector, exclusive = profiles[track]
             if col < len(old_ids) and scores[row, col] > 0:
                 name = old_ids[col]
-            elif self.count < self.limit and has_solo:
+            elif (vector is not None and self.count < self.limit
+                  and (self.count == 0 or contiguous_solo(exclusive) >= NEW_SPEAKER_SOLO)):
                 name = chr(ord("A") + self.count)
                 self.count += 1
             else:
@@ -63,7 +67,8 @@ class SpeakerTracker:
             if name != UNKNOWN_SPEAKER:
                 current[name] = activity[:, track].copy()
         self.previous = start, current
-        return assignment
+        return {track: bracketed_speaker(activity, track, assignment) if name == UNKNOWN_SPEAKER else name
+                for track, name in assignment.items()}
 
     def continuity(self, mask: np.ndarray, name: str, start: int) -> float:
         if self.previous is None or name not in self.previous[1]:
@@ -78,6 +83,25 @@ class SpeakerTracker:
     @staticmethod
     def similarity(first, second) -> float:
         return 0.0 if first is None or second is None else float(first @ second)
+
+
+def contiguous_solo(exclusive: np.ndarray) -> int:
+    edges = np.flatnonzero(np.diff(exclusive, prepend=False, append=False))
+    return int(np.max(edges[1::2] - edges[::2], initial=0))
+
+
+def bracketed_speaker(activity: np.ndarray, track: int, assignment: dict[int, str]) -> str:
+    frames = np.flatnonzero(activity[:, track])
+    first, last = frames[0], frames[-1]
+    if (len(frames) > BRIEF_GAP or last - first + 1 != len(frames)
+            or first == 0 or last + 1 == len(activity)
+            or np.any(activity[frames].sum(axis=1) != 1)):
+        return UNKNOWN_SPEAKER
+    before = np.flatnonzero(activity[first - 1])
+    after = np.flatnonzero(activity[last + 1])
+    if len(before) == len(after) == 1 and before[0] == after[0]:
+        return assignment.get(int(before[0]), UNKNOWN_SPEAKER)
+    return UNKNOWN_SPEAKER
 
 
 def common_span(a_start: int, a: np.ndarray, b_start: int, b: np.ndarray):

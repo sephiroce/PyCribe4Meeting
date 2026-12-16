@@ -66,11 +66,11 @@ def constant(value, seconds):
     return np.full(round(seconds * RATE), value, dtype=np.float32)
 
 
-def pipeline():
+def pipeline(lookahead=0.25):
     events = []
     recognizer = Recognizer()
     settings = Settings(
-        {}, hop_seconds=0.25, lookahead_seconds=0.25,
+        {}, hop_seconds=0.25, lookahead_seconds=lookahead,
         endpoint_seconds=0.20,
     )
     transcription = Transcription(settings, Segmenter(), embedding, recognizer, events.append)
@@ -109,17 +109,17 @@ def test_speech_without_recognized_words_is_visible_only_while_pending(monkeypat
 
 
 def test_backchannel_and_turn_boundary_count_each_voiced_sample_once():
-    session, recognizer, events = pipeline()
+    session, recognizer, events = pipeline(lookahead=0.75)
     signal = np.concatenate([
         constant(0.1, 0.50), constant(0.3, 0.12), constant(0.1, 0.13),
-        constant(0.3, 0.08), constant(0.2, 0.35), constant(0, 0.25),
+        constant(0.3, 0.08), constant(0.2, 0.65), constant(0, 0.25),
     ])
     for start in range(0, len(signal), 1317):
         session.push(signal[start:start + 1317])
     session.finish()
     assert session.overlap_samples == round(0.20 * RATE)
-    assert session.speaker_samples == {"A": round(0.83 * RATE), "B": round(0.35 * RATE)}
-    assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == round(1.18 * RATE)
+    assert session.speaker_samples == {"A": round(0.83 * RATE), "B": round(0.65 * RATE)}
+    assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == round(1.48 * RATE)
     assert {event.speaker: event.possible_overlap for event in events if event.final} == {
         "A": True, "B": False,
     }
@@ -142,21 +142,21 @@ def test_bridge_recovers_audible_hole_without_covering_silence_or_speaker_switch
 
 
 def test_speaker_reappears_after_window_and_tail_is_not_lost():
-    session, _, events = pipeline()
+    session, _, events = pipeline(lookahead=0.75)
     session.push(np.concatenate([
-        constant(0.1, 0.55), constant(0, 4), constant(0.2, 0.55),
+        constant(0.1, 0.55), constant(0, 4), constant(0.2, 0.65),
         constant(0, 4), constant(0.1, 0.10),
     ]))
     assert len(session.buffer) <= session.segmenter.window + session.hop + session.lookahead
     session.finish()
     assert [event.speaker for event in events if event.final] == ["A", "B", "A"]
-    assert session.position == round(9.2 * RATE)
+    assert session.position == round(9.3 * RATE)
 
 
 def test_quick_speaker_switch_keeps_all_turns_in_order():
-    session, recognizer, events = pipeline()
+    session, recognizer, events = pipeline(lookahead=0.75)
     session.push(np.concatenate([
-        constant(0.1, 0.40), constant(0.2, 0.12), constant(0.1, 0.38),
+        constant(0.1, 0.40), constant(0.2, 0.65), constant(0.1, 0.38),
     ]))
     session.finish()
     transcript = Transcript()
@@ -164,9 +164,9 @@ def test_quick_speaker_switch_keeps_all_turns_in_order():
         transcript.update(event)
     transcript.finish()
     assert [(event.speaker, event.start, event.end) for event in transcript.merged] == [
-        ("A", 0, 6400), ("B", 6400, 8320), ("A", 8320, 14400),
+        ("A", 0, 6400), ("B", 6400, 16800), ("A", 16800, 22880),
     ]
-    assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == 14400
+    assert sum(np.count_nonzero(np.concatenate(stream.audio)) for stream in recognizer.streams) == 22880
 
 
 def test_capture_gap_preserves_sample_time_and_flushes_prior_speech():

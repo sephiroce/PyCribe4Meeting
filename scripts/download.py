@@ -21,7 +21,12 @@ EMBEDDING_PAGE = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-rec
 SEGMENTATION_PATH = "pyannote/model.int8.onnx"
 SEGMENTATION_FP32_PATH = "pyannote/model.onnx"
 ERES2NETV2_PATH = "eres2netv2.onnx"
-DEFAULT_MODELS = ("zipformer", "pyannote", "campp")
+MODEL_GROUPS = (
+    ("한국어 전사", ("zipformer", "zipformer-fp32")),
+    ("발화 구간 감지", ("pyannote", "pyannote-fp32")),
+    ("화자 추적", ("campp", "eres2netv2")),
+)
+DEFAULT_MODELS = tuple(options[0] for _, options in MODEL_GROUPS)
 
 
 def zipformer_paths(directory: str, precision: str) -> dict[str, str]:
@@ -143,9 +148,14 @@ class PublisherRedirects(HTTPRedirectHandler):
 
 
 def source_text(model: str | None = None) -> str:
-    selected = tuple(MODELS[key] for key in (DEFAULT_MODELS if model is None else (model,)))
+    return model_sources(DEFAULT_MODELS if model is None else (model,))
+
+
+def model_sources(keys: tuple[str, ...], *, show_size: bool = False) -> str:
+    selected = tuple(MODELS[key] for key in keys)
     sections = [
-        "\n".join([spec.title, spec.page, *(FILES[file] for file in spec.files)])
+        "\n".join([spec.title, *([spec.size_summary] if show_size else []),
+                   spec.page, *(FILES[file] for file in spec.files)])
         for spec in selected
     ]
     origins = {urlsplit(FILES[file]).hostname for spec in selected for file in spec.files}
