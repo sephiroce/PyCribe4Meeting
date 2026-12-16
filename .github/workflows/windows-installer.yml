@@ -7,6 +7,9 @@ on:
     tags: ['v*']
     paths:
       - .github/workflows/windows-installer.yml
+      - .gitattributes
+      - .gitmodules
+      - third_party/kenlm
       - app/**
       - configs/**
       - img/**
@@ -20,22 +23,16 @@ permissions:
   contents: read
 
 jobs:
-  kenlm:
+  build:
     runs-on: windows-2025
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            curl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-boost
-            mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
-      - name: Build KenLM from its pinned source
-        shell: msys2 {0}
-        run: bash packaging/build-kenlm.sh
+      - name: Build KenLM and package the Windows installer
+        shell: pwsh
+        run: ./packaging/build-windows.ps1
       - name: Train a small model with the Windows executable
         shell: pwsh
         run: |
@@ -48,29 +45,6 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath "meeting.arpa" -SimpleMatch "ngram 5=")) {
             throw "Native KenLM could not train the small corpus."
           }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: KenLM-Windows-x64
-          path: .build/kenlm/windows-dist/*
-          if-no-files-found: error
-
-  build:
-    needs: kenlm
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Install compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y nsis
-      - uses: actions/download-artifact@v8
-        with:
-          name: KenLM-Windows-x64
-          path: .build/kenlm/windows-dist
-      - name: Build Windows installer
-        run: ./packaging/build-windows.sh
       - uses: actions/upload-artifact@v7
         with:
           name: Windows-x64-installer
@@ -172,7 +146,7 @@ jobs:
   release:
     if: github.ref_type == 'tag'
     needs: [build, verify]
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     permissions:
       contents: write
     steps:
@@ -181,14 +155,18 @@ jobs:
           name: Windows-x64-installer
           path: dist
       - name: Publish verified Windows installer
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          cd dist
-          sha256sum -c PyCribe4Meeting-Setup-x64.exe.sha256
-          gh release create "$RELEASE_TAG" \
-            PyCribe4Meeting-Setup-x64.exe PyCribe4Meeting-Setup-x64.exe.sha256 \
-            --verify-tag --title "PyCribe4Meeting $RELEASE_TAG" \
-            --notes 'Windows 11 x64 설치 파일입니다. 모델은 앱의 모델 출처에서 주소를 확인하고 승인한 뒤 받을 수 있습니다.'
+          Set-Location dist
+          $installer = "PyCribe4Meeting-Setup-x64.exe"
+          $checksum = "$installer.sha256"
+          $expected = ((Get-Content -LiteralPath $checksum -Raw) -split '\s+')[0]
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) {
+            throw "Installer checksum mismatch."
+          }
+          gh release create $env:RELEASE_TAG $installer $checksum --verify-tag --title "PyCribe4Meeting $env:RELEASE_TAG" --notes 'Windows 11 x64 설치 파일입니다. 모델은 앱의 모델 출처에서 주소를 확인하고 승인한 뒤 받을 수 있습니다.'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

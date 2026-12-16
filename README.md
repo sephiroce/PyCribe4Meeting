@@ -94,16 +94,11 @@ Windows의 활성 재생 장치를 주기적으로 확인해 각각 WASAPI 공�
 설치 파일 없이 소스에서 실행하려면 [Python 3.11 x64](https://www.python.org/downloads/windows/)를 Launcher와 Tcl/Tk를 포함하여 설치합니다. PowerShell에서 `py -3.11 --version`을 확인한 뒤 실행합니다.
 
 ```powershell
-git clone https://github.com/sephiroce/PyCribe4Meeting.git
+git clone --recurse-submodules https://github.com/sephiroce/PyCribe4Meeting.git
 cd PyCribe4Meeting
 ```
 
-KenLM을 빌드하려면 MSYS2의 **UCRT64** 셸에서 프로젝트 폴더로 이동해 아래 명령을 실행합니다. 앱은 이 빌드 결과나 PATH에 이미 있는 `lmplz.exe`를 사용합니다. [MSYS2 설치](https://www.msys2.org/)
-
-```bash
-pacman -S --needed curl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
-bash packaging/build-kenlm.sh
-```
+KenLM이 필요하면 아래 Windows 빌드 명령을 실행합니다. 앱은 이 빌드 결과나 PATH에 있는 기존 Windows용 lmplz.exe를 사용합니다.
 
 PowerShell에서 설치하고 실행합니다.
 
@@ -143,23 +138,24 @@ GPU 없이 설치하려면 `setup.ps1`에 `-CpuOnly`를 붙입니다. 실행 환
 
 Zipformer는 CPU에서 실행합니다. Pyannote와 CAM++는 기본으로 CUDA를 우선 사용하고, 초기화나 추론이 실패한 모델은 CPU로 전환합니다. 설정을 `auto`로 변경하면 CPU와 CUDA 추론 속도를 비교해 장치를 선택합니다. Windows GPU 설치의 CUDA 및 cuDNN 패키지는 설치 중 내려받습니다. [ONNX Runtime CUDA 제공자](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
-## Linux 유닛 테스트
+## Windows 유닛 테스트
 
-오디오 장치와 모델 추론을 테스트 대역으로 대체하므로 Windows 장치, GPU, 모델 다운로드 없이 실행할 수 있습니다.
+Windows PowerShell에서 소스 설치를 마친 뒤 실행합니다. 오디오 장치와 모델 추론에는 테스트 대역을 사용합니다. Windows 설치 파일을 빌드하면 실제 KenLM 학습 테스트도 함께 실행할 수 있습니다.
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install numpy scipy onnx sentencepiece pytest
-.venv/bin/python -m pytest -q
+```powershell
+.\.venv\Scripts\python.exe -m pip install pytest
+.\.venv\Scripts\python.exe -m pytest -q
 ```
-
-자막 창 테스트까지 포함하려면 Tcl/Tk와 Xvfb가 설치된 환경에서 `xvfb-run -a .venv/bin/python -m pytest -q`를 실행합니다. 테스트에는 모의 오디오와 모의 추론을 사용합니다.
-
-실제 KenLM 학습 테스트를 포함하려면 CMake, Ninja, C++ 컴파일러 및 Boost 개발 패키지를 준비하고 `bash packaging/build-kenlm.sh`를 실행합니다. PATH에서 기존 `lmplz`를 찾아 사용할 수도 있습니다.
 
 ## Windows 설치 파일 빌드
 
-Windows UCRT64에서 만든 `.build/kenlm/windows-dist/`를 Linux 체크아웃에 복사하거나 `KENLM_DIST`로 해당 폴더를 지정합니다. Linux에서 NSIS, curl, sha256sum을 준비하고 `./packaging/build-windows.sh`를 실행하면 `dist/PyCribe4Meeting-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. GitHub Actions는 KenLM을 공식 소스에서 빌드하고 Windows에서 설치, 시작 메뉴 바로 가기, 5-gram 학습을 확인합니다. [KenLM 공식 저장소](https://github.com/kpu/kenlm) · [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
+Git for Windows가 있는 Windows PowerShell에서 프로젝트 루트로 이동해 실행합니다. 일반 사용자 권한으로 빌드할 수 있습니다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
+```
+
+스크립트는 공식 KenLM 저장소를 가리키는 [KenLM 서브모듈](third_party/kenlm)의 고정된 커밋을 받아 컴파일합니다. MSYS2 UCRT64와 NSIS, Windows용 Python 런타임은 `.build/windows`에 준비합니다. Windows 설치 파일 `dist/PyCribe4Meeting-Setup-x64.exe`와 SHA-256 파일이 생성됩니다. GitHub Actions도 Windows에서 컴파일과 패키징, 실제 설치, 시작 메뉴 바로 가기, 5-gram 학습을 확인합니다. [KenLM 공식 저장소](https://github.com/kpu/kenlm) · [MSYS2](https://www.msys2.org/) · [Python Build Standalone](https://github.com/astral-sh/python-build-standalone)
 
 Windows 실기에서는 입력 전환, 짧은 맞장구, 화자 전환 정확도, 캡처 유실, RTX 3050 8GB의 60분 안정성을 각각 점검합니다. 정량 평가 항목은 [Work.md](Work.md)에 있습니다.
 

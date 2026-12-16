@@ -49,8 +49,8 @@ Var RuntimeChoice
 Var DriverVersion
 
 !define MUI_ABORTWARNING
-!define MUI_ICON "${SOURCE_DIR}/img/${APP_ICON}"
-!define MUI_UNICON "${SOURCE_DIR}/img/${APP_ICON}"
+!define MUI_ICON "${SOURCE_DIR}\img\${APP_ICON}"
+!define MUI_UNICON "${SOURCE_DIR}\img\${APP_ICON}"
 !define MUI_BGCOLOR "${SETUP_PANEL}"
 !define MUI_TEXTCOLOR "${SETUP_TEXT}"
 !define MUI_CUSTOMFUNCTION_GUIINIT ThemeSetup
@@ -203,24 +203,24 @@ prepare_stage:
     StrCpy $Failure "앱 파일을 설치할 수 없습니다."
     ClearErrors
     SetOutPath "$Stage"
-    File "${SOURCE_DIR}/requirements.txt"
-    File "${SOURCE_DIR}/README.md"
+    File "${SOURCE_DIR}\requirements.txt"
+    File "${SOURCE_DIR}\README.md"
     SetOutPath "$Stage\app"
-    File "${SOURCE_DIR}/app/*.py"
+    File "${SOURCE_DIR}\app\*.py"
     SetOutPath "$Stage\configs"
-    File "${SOURCE_DIR}/configs/default.json"
+    File "${SOURCE_DIR}\configs\default.json"
     SetOutPath "$Stage\img"
-    File "${SOURCE_DIR}/img/${APP_ICON}"
-    File "${SOURCE_DIR}/img/pycribe4meeting-icon.png"
-    File "${SOURCE_DIR}/img/pycribe4meeting-logo.png"
-    File "${SOURCE_DIR}/img/screenshot.png"
+    File "${SOURCE_DIR}\img\${APP_ICON}"
+    File "${SOURCE_DIR}\img\pycribe4meeting-icon.png"
+    File "${SOURCE_DIR}\img\pycribe4meeting-logo.png"
+    File "${SOURCE_DIR}\img\screenshot.png"
     SetOutPath "$Stage\scripts"
-    File "${SOURCE_DIR}/scripts/__init__.py"
-    File "${SOURCE_DIR}/scripts/download.py"
-    File "${SOURCE_DIR}/scripts/install.py"
-    File "${SOURCE_DIR}/scripts/launch.py"
+    File "${SOURCE_DIR}\scripts\__init__.py"
+    File "${SOURCE_DIR}\scripts\download.py"
+    File "${SOURCE_DIR}\scripts\install.py"
+    File "${SOURCE_DIR}\scripts\launch.py"
     SetOutPath "$Stage\tools\kenlm"
-    File "${KENLM_DIST}/*"
+    File "${KENLM_DIST}\*"
     IfErrors failed
 
     StrCpy $Failure "실행 환경 설치에 실패했습니다. 인터넷 연결과 설치 상세 로그를 확인하세요."
